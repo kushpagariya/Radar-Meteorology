@@ -43,7 +43,7 @@ export function Site({
               {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
             </button>
             {showDashboard && (
-              <a className="lp-btn lp-btn-ghost" href="#/login">
+              <a className="lp-btn lp-btn-ghost" href="#/dashboard">
                 Dashboard <ArrowUpRight size={15} />
               </a>
             )}

@@ -4,15 +4,14 @@ import {
   DBZ_FIELDS,
   DEMO_ELEVATIONS,
   formatDistance,
-  istClock,
   TIMES,
-  utcClock,
   ZR_PRESETS,
   type ArchiveCatalog,
   type Field,
   type Scan,
 } from '../data';
 import { isDay, type ViewState } from './state';
+import { clockIn, setTimeZone, useTimeZone } from './timeZone';
 import type { Uploaded } from './useBackend';
 
 type Props = {
@@ -47,6 +46,7 @@ export default function ControlPanel({
   const preset = ZR_PRESETS.find((p) => p.id === state.zr) ?? ZR_PRESETS[0];
   const showsRain = state.field === 'rainfall' || state.view === 'accum';
   const fixedScale = state.view === 'accum' || (state.view === 'compare' && state.compareMode === 'diff');
+  const tz = useTimeZone();
   const [resetDone, setResetDone] = useState(false);
   const resetTimer = useRef<number | undefined>(undefined);
 
@@ -116,30 +116,42 @@ export default function ControlPanel({
           <option value="rainfall">Rainfall rate · mm/hr</option>
         </select>
       </label>
-      <label>
-        Scan time <span className="control-unit">UTC</span>
-        <select
-          value={state.time}
-          disabled={!demo && !day}
-          onChange={(e) => set({ time: Number(e.target.value) })}
-        >
-          {day ? (
-            day.volumes.map((v, i) => (
-              <option key={v.index} value={i}>
-                {utcClock(v.start)} UTC · {istClock(v.start)} IST
-              </option>
-            ))
-          ) : demo ? (
-            TIMES.map((t, i) => (
-              <option key={t} value={i}>
-                {t}:00
-              </option>
-            ))
-          ) : (
-            <option value={state.time}>{scan?.timestamp || 'Reading file…'}</option>
-          )}
-        </select>
-      </label>
+      <div className="scan-time-block">
+        <div className="scan-time-head">
+          <span>Scan time</span>
+          <div className="tz-toggle" role="group" aria-label="Time zone">
+            {(['UTC', 'IST'] as const).map((z) => (
+              <button key={z} type="button" aria-pressed={tz === z} onClick={() => setTimeZone(z)}>
+                {z}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="scan-time-field">
+          <span className="visually-hidden">Scan time in {tz}</span>
+          <select
+            value={state.time}
+            disabled={!demo && !day}
+            onChange={(e) => set({ time: Number(e.target.value) })}
+          >
+            {day ? (
+              day.volumes.map((v, i) => (
+                <option key={v.index} value={i}>
+                  {clockIn(tz, v.start)}
+                </option>
+              ))
+            ) : demo ? (
+              TIMES.map((t, i) => (
+                <option key={t} value={i}>
+                  {t}:00
+                </option>
+              ))
+            ) : (
+              <option value={state.time}>{scan?.timestamp || 'Reading file…'}</option>
+            )}
+          </select>
+        </label>
+      </div>
       <label>
         Elevation angle
         <select

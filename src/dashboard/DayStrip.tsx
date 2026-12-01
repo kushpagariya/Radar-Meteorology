@@ -1,5 +1,6 @@
 import { Play, Square } from 'lucide-react';
-import { colorFor, istClock, utcClock, type ArchiveCatalog } from '../data';
+import { colorFor, type ArchiveCatalog } from '../data';
+import { clockIn, useTimeZone } from './timeZone';
 
 const W = 1000,
   H = 54,
@@ -29,6 +30,7 @@ export default function DayStrip({
   const top = Math.max(1, ...vols.map((v) => v.stats.area_20_km2));
   const bw = Math.max(2, (W / 144) * 0.72);
   const cur = vols[current];
+  const tz = useTimeZone();
 
   function nearest(clientX: number, el: SVGSVGElement) {
     const box = el.getBoundingClientRect();
@@ -52,8 +54,7 @@ export default function DayStrip({
       <div className="day-strip-body">
         <div className="day-strip-head">
           <strong>
-            {cur ? `${utcClock(cur.start)} UTC` : '—'}
-            <span>{cur ? ` · ${istClock(cur.start)} IST` : ''}</span>
+            {cur ? clockIn(tz, cur.start) : '—'}
           </strong>
           <span>
             Volume {current + 1} of {vols.length} · bar height = echo area ≥ 20 dBZ
@@ -68,7 +69,7 @@ export default function DayStrip({
           aria-valuemin={1}
           aria-valuemax={vols.length}
           aria-valuenow={current + 1}
-          aria-valuetext={cur ? `${utcClock(cur.start)} UTC, ${istClock(cur.start)} IST` : undefined}
+          aria-valuetext={cur ? clockIn(tz, cur.start) : undefined}
           onClick={(e) => onSelect(nearest(e.clientX, e.currentTarget))}
           onKeyDown={(e) => {
             const step =
@@ -110,7 +111,7 @@ export default function DayStrip({
               fill="url(#gap-hatch)"
             >
               <title>
-                {g.missing_volumes} missing volume(s): {utcClock(g.after)}–{utcClock(g.before)} UTC
+                {g.missing_volumes} missing volume(s): {clockIn(tz, g.after).slice(0, 5)}–{clockIn(tz, g.before)}
               </title>
             </rect>
           ))}
@@ -128,7 +129,7 @@ export default function DayStrip({
                 opacity={i === current ? 1 : 0.82}
               >
                 <title>
-                  {utcClock(v.start)} UTC · max {v.stats.max_dbz ?? '—'} dBZ ·{' '}
+                  {clockIn(tz, v.start)} · max {v.stats.max_dbz ?? '—'} dBZ ·{' '}
                   {Math.round(v.stats.area_20_km2)} km² ≥ 20 dBZ
                 </title>
               </rect>

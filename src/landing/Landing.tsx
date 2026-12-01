@@ -141,7 +141,7 @@ export default function Landing() {
               <div className="lp-cta">
                 <a
                   className="lp-btn lp-btn-primary lp-btn-radar"
-                  href="#/login"
+                  href="#/dashboard"
                   onMouseEnter={triggerRipple}
                   onClick={triggerRipple}
                 >

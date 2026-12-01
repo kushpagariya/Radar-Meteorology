@@ -25,10 +25,8 @@ import {
   demoScan,
   DEMO_RANGE_KM,
   formatDay,
-  istClock,
   rainRate,
   TIMES,
-  utcClock,
   type ArchiveCatalog,
   type Scan,
 } from '../data';
@@ -50,6 +48,7 @@ import {
   type Page,
   type ViewState,
 } from './state';
+import { clockIn, useTimeZone } from './timeZone';
 import { useBackend, type Uploaded } from './useBackend';
 
 const PAGES: { id: Page; label: string; icon: typeof Radar }[] = [
@@ -110,6 +109,7 @@ export default function Dashboard({ page }: { page: Page }) {
   }, [profileOpen]);
 
   useEffect(() => () => window.clearTimeout(profileLeaveTimer.current), []);
+  const tz = useTimeZone();
   const [state, setState] = useState<ViewState>(() => readState(parseRoute(window.location.hash).params));
   const set = useCallback((patch: Partial<ViewState>) => setState((s) => ({ ...s, ...patch })), []);
   const [playing, setPlaying] = useState(false);
@@ -661,14 +661,7 @@ export default function Dashboard({ page }: { page: Page }) {
                 </div>
                 {dayCatalog && scan && (
                   <span className="dataset-time">
-                    {utcClock(dayCatalog.volumes[Math.min(state.time, dayCatalog.volumes.length - 1)].start)}{' '}
-                    UTC
-                    <small>
-                      {istClock(
-                        dayCatalog.volumes[Math.min(state.time, dayCatalog.volumes.length - 1)].start,
-                      )}{' '}
-                      IST
-                    </small>
+                    {clockIn(tz, dayCatalog.volumes[Math.min(state.time, dayCatalog.volumes.length - 1)].start)}
                   </span>
                 )}
                 <span className={`data-badge ${demo ? '' : day ? 'observed' : 'uploaded'}`}>

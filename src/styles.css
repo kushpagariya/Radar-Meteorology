@@ -3531,3 +3531,60 @@ select:focus-visible {
   outline-offset: 3px;
   border-radius: 3px;
 }
+
+/* Scan time: one clock at a time, switched with a small UTC / IST toggle. */
+.scan-time-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #586754;
+}
+.control-panel .scan-time-field {
+  margin-top: 0;
+}
+.tz-toggle {
+  display: inline-flex;
+  border: 1px solid #c9d3c6;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.tz-toggle button {
+  padding: 2px 9px;
+  border: 0;
+  background: transparent;
+  color: #5c6558;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.tz-toggle button + button {
+  border-left: 1px solid #c9d3c6;
+}
+.tz-toggle button[aria-pressed='true'] {
+  background: #236269;
+  color: #fff;
+}
+.tz-toggle button:focus-visible {
+  outline: 2px solid #236269;
+  outline-offset: -2px;
+}
+.dashboard[data-theme='dark'] .scan-time-head {
+  color: #a9bbb5;
+}
+.dashboard[data-theme='dark'] .tz-toggle,
+.dashboard[data-theme='dark'] .tz-toggle button + button {
+  border-color: #33494a;
+}
+.dashboard[data-theme='dark'] .tz-toggle button {
+  color: #a9bbb5;
+}
+.dashboard[data-theme='dark'] .tz-toggle button[aria-pressed='true'] {
+  background: #5fd0c6;
+  color: #0a1317;
+}
+.control-panel .scan-time-block .scan-time-field {
+  margin-bottom: 19px;
+}
