@@ -99,19 +99,24 @@ export default function Team() {
           <h1 className="lp-page-title">Team</h1>
           <p className="lp-page-sub">People working on the Mahabaleshwar radar project.</p>
 
-          <h2 className="lp-team-head">Scientist</h2>
-          <ul className="lp-team">
-            {SCIENTISTS.map((p, i) => (
-              <PersonCard key={i} person={p} />
-            ))}
-          </ul>
-
-          <h2 className="lp-team-head">Guide</h2>
-          <ul className="lp-team">
-            {GUIDES.map((p, i) => (
-              <PersonCard key={i} person={p} />
-            ))}
-          </ul>
+          <div className="lp-team-lead">
+            <section>
+              <h2 className="lp-team-head">Scientist</h2>
+              <ul className="lp-team">
+                {SCIENTISTS.map((p, i) => (
+                  <PersonCard key={i} person={p} />
+                ))}
+              </ul>
+            </section>
+            <section>
+              <h2 className="lp-team-head">Guide</h2>
+              <ul className="lp-team">
+                {GUIDES.map((p, i) => (
+                  <PersonCard key={i} person={p} />
+                ))}
+              </ul>
+            </section>
+          </div>
 
           <h2 className="lp-team-head">Team members</h2>
           <ul className="lp-team">

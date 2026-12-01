@@ -92,7 +92,7 @@ export default function Plot({
       ctx.scale(dpr, dpr);
       const cx = w / 2 + pan.x,
         cy = h / 2 + pan.y,
-        radius = Math.min(w, h) * 0.405 * zoom,
+        radius = Math.min(w, h) * 0.44 * zoom,
         scale = radius / range;
       const km = (east: number, north: number) => [cx + east * scale, cy - north * scale] as const;
       ctx.fillStyle = dark ? (map ? '#0c181d' : '#0b1519') : map ? '#edf0e9' : '#f8faf8';
@@ -253,7 +253,7 @@ export default function Plot({
       x = e.clientX - box.left - box.width / 2 - pan.x,
       y = e.clientY - box.top - box.height / 2 - pan.y;
     return {
-      range: (Math.hypot(x, y) / (Math.min(box.width, box.height) * 0.405 * zoom)) * range,
+      range: (Math.hypot(x, y) / (Math.min(box.width, box.height) * 0.44 * zoom)) * range,
       az: ((Math.atan2(x, -y) * 180) / Math.PI + 360) % 360,
     };
   }

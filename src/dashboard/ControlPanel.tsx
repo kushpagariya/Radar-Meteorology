@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CircleHelp, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Check, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
   DBZ_FIELDS,
   DEMO_ELEVATIONS,
@@ -290,16 +290,6 @@ export default function ControlPanel({
           />
           <span className="control-unit">dBZ</span>
         </label>
-      </div>
-      <div className="control-help">
-        <CircleHelp size={15} />
-        <p>
-          {demo
-            ? 'These scans demonstrate the workflow. They are not observed weather.'
-            : day
-              ? 'Observed MBL-RADAR data. Display sweeps are subsampled to 0.9 km gates; X-band attenuation is not corrected.'
-              : 'Only supported polar reflectivity fields are shown. Coordinate and unit checks run in Python.'}
-        </p>
       </div>
       <button type="button" className="btn btn-outline reset-controls" onClick={handleReset}>
         <RotateCcw size={13} aria-hidden="true" />

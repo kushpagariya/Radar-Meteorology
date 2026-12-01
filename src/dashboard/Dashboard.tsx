@@ -71,6 +71,13 @@ const PAGE_INTROS: Record<Page, string> = {
  * the value is clamped to the last gate once the first sweep loads. */
 const FULL_RANGE = 2000;
 
+/** "144 scans · complete" or "143 of 144 scans · 1 missing" for the dataset strip. */
+function scanSummary(c: ArchiveCatalog) {
+  const missing = c.gaps.reduce((n, g) => n + g.missing_volumes, 0);
+  if (c.volume_count >= c.expected_volumes && !missing) return `${c.volume_count} scans · complete`;
+  return `${c.volume_count} of ${c.expected_volumes} scans${missing ? ` · ${missing} missing` : ''}`;
+}
+
 export default function Dashboard({ page }: { page: Page }) {
   const [theme, setTheme] = useTheme();
   const profile = useMemo(() => readUserProfile(), []);
@@ -476,10 +483,6 @@ export default function Dashboard({ page }: { page: Page }) {
             <ArrowLeft size={17} />
             Back to home
           </a>
-          <div className="prototype-note">
-            <span className="status-dot" /> Prototype
-            <span>Files stay on this computer.</span>
-          </div>
         </div>
       </aside>
       <div className="dashboard-body">
@@ -629,20 +632,30 @@ export default function Dashboard({ page }: { page: Page }) {
                   <Layers size={19} />
                 </div>
                 <div>
-                  <strong>
-                    {demo
-                      ? 'Western Ghats · demonstration volume'
-                      : dayCatalog
-                        ? `${dayCatalog.site.name} · Mahabaleshwar · ${formatDay(dayCatalog.date)}`
-                        : day
-                          ? 'Loading archive day…'
-                          : (currentUpload?.name ?? 'Uploaded file')}
-                  </strong>
+                  {dayCatalog ? (
+                    <span className="dataset-name" tabIndex={0} aria-describedby="dataset-tip">
+                      <strong>
+                        {dayCatalog.site.name} · Mahabaleshwar · {formatDay(dayCatalog.date)}
+                      </strong>
+                      {/* Fixed radar details: same for every day, so shown on hover only. */}
+                      <span className="dataset-tip" id="dataset-tip" role="tooltip">
+                        X-band {dayCatalog.site.frequency_ghz.toFixed(2)} GHz · dual polarisation
+                        <br />
+                        {dayCatalog.fixed_angles.length} sweeps per scan ({dayCatalog.fixed_angles[0]}° to{' '}
+                        {dayCatalog.fixed_angles.at(-1)}°)
+                        <br />
+                        Beamwidth {Number(dayCatalog.site.beamwidth_deg.toFixed(2))}° · antenna at{' '}
+                        {Math.round(dayCatalog.site.altitude_m)} m above sea level
+                      </span>
+                    </span>
+                  ) : (
+                    <strong>{day ? 'Loading archive day…' : (currentUpload?.name ?? 'Uploaded file')}</strong>
+                  )}
                   <span>
-                    {demo
-                      ? '15 July 2026 · 6 scans × 4 elevations · synthetic reflectivity'
-                      : dayCatalog
-                        ? `${dayCatalog.volume_count} volumes × ${dayCatalog.fixed_angles.length} sweeps · X-band ${dayCatalog.site.frequency_ghz.toFixed(2)} GHz dual-pol · ${Math.round(dayCatalog.site.altitude_m)} m${dayCatalog.gaps.length ? ` · ${dayCatalog.gaps.reduce((n, g) => n + g.missing_volumes, 0)} missing` : ''}`
+                    {dayCatalog
+                      ? scanSummary(dayCatalog)
+                      : day
+                        ? 'Loading…'
                         : 'Uploaded NetCDF · local session · original file preserved'}
                   </span>
                 </div>
@@ -668,9 +681,6 @@ export default function Dashboard({ page }: { page: Page }) {
                     onSelectDate={(date) => void openDay(date)}
                     onOpen={() => void refreshUploads()}
                   />
-                  <button className="text-button" onClick={() => goTo('library')}>
-                    Change dataset <ArrowRight size={14} />
-                  </button>
                 </div>
               </div>
               <div className="workspace-grid">
@@ -763,14 +773,12 @@ export default function Dashboard({ page }: { page: Page }) {
           )}
           {page === 'methods' && <Methods service={service} />}
         </main>
-        <footer className="workspace-footer">
-          <span>Radar Meteorology · Mahabaleshwar</span>
-          <span>
-            <span className={`status-dot ${service ? 'connected' : ''}`} />
-            {service ? 'Data service connected' : 'Data service not running'}
-            <span className="footer-version">v0.2</span>
-          </span>
-        </footer>
+        {/* Only speak up when something is wrong: no data can load without the local service. */}
+        {!service && (
+          <div className="service-warning" role="status">
+            <span className="status-dot" /> Data service not running. Start it with <code>npm run backend</code>.
+          </div>
+        )}
       </div>
     </div>
   );
