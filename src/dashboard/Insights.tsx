@@ -10,6 +10,7 @@ import {
   TIMES,
   utcClock,
   valueAt,
+  VELOCITY_PALETTE,
   type ArchiveCatalog,
   type PolarKind,
   type Scan,
@@ -37,6 +38,14 @@ const DIST_META: Record<
     hi: 2.5,
     unit: '°/km',
   },
+  vel: {
+    title: 'Doppler velocity distribution',
+    binLabel: '2 m/s bins',
+    binSize: 2,
+    lo: -20,
+    hi: 20,
+    unit: 'm/s',
+  },
 };
 
 export default function Insights({
@@ -58,8 +67,12 @@ export default function Insights({
 }) {
   const demo = state.source === 'demo';
   const dualPol = kind !== 'dbz';
+  const absThreshold = kind === 'vel';
   const dist = DIST_META[kind];
-  const stats = useMemo(() => (scan ? scanStats(scan, state.threshold) : null), [scan, state.threshold]);
+  const stats = useMemo(
+    () => (scan ? scanStats(scan, state.threshold, absThreshold) : null),
+    [scan, state.threshold, absThreshold],
+  );
   const bins = useMemo(() => (scan ? histogram(scan, dist.binSize, dist.lo, dist.hi) : []), [scan, dist]);
   const day = isDay(state.source) && catalog ? dayOf(state.source) : null;
   const [daySeries, setDaySeries] = useState<{ key: string; dbz: (number | null)[]; times: string[] } | null>(
@@ -105,19 +118,41 @@ export default function Insights({
         </div>
         <div>
           <span>
-            {kind === 'zdr' ? 'Maximum ZDR' : kind === 'kdp' ? 'Maximum KDP' : 'Maximum reflectivity'}
+            {kind === 'zdr'
+              ? 'Maximum ZDR'
+              : kind === 'kdp'
+                ? 'Maximum KDP'
+                : kind === 'vel'
+                  ? 'Velocity range (min / max)'
+                  : 'Maximum reflectivity'}
           </span>
           <strong>
-            {stats?.max.toFixed(kind === 'kdp' ? 2 : 1) ?? '—'} <small>{dist.unit}</small>
+            {kind === 'vel' ? (
+              <>
+                {stats ? `${stats.min.toFixed(1)} / ${stats.max > 0 ? '+' : ''}${stats.max.toFixed(1)}` : '—'}{' '}
+                <small>{dist.unit}</small>
+              </>
+            ) : (
+              <>
+                {stats?.max.toFixed(kind === 'kdp' ? 2 : 1) ?? '—'} <small>{dist.unit}</small>
+              </>
+            )}
           </strong>
         </div>
         {dualPol ? (
           <div>
-            <span>{kind === 'zdr' ? 'Mean ZDR' : 'Mean KDP'}</span>
+            <span>{kind === 'zdr' ? 'Mean ZDR' : kind === 'kdp' ? 'Mean KDP' : 'Mean radial velocity'}</span>
             <strong>
               {stats?.mean.toFixed(2) ?? '—'}{' '}
               <small>
-                {dist.unit} · {kind === 'zdr' ? '>0 oblate drops' : '>0 heavy liquid rain'}
+                {dist.unit} ·{' '}
+                {kind === 'zdr'
+                  ? '>0 oblate drops'
+                  : kind === 'kdp'
+                    ? '>0 heavy liquid rain'
+                    : scan?.nyquist_velocity
+                      ? `Nyquist ±${scan.nyquist_velocity} m/s`
+                      : '<0 inbound · >0 outbound'}
               </small>
             </strong>
           </div>
@@ -134,7 +169,9 @@ export default function Insights({
         )}
         <div>
           <span>
-            {state.threshold !== null ? `Echo area ≥ ${state.threshold} ${dist.unit}` : 'Valid gates'}
+            {state.threshold !== null
+              ? `${kind === 'vel' ? 'Wind area |v|' : 'Echo area'} ≥ ${state.threshold} ${dist.unit}`
+              : 'Valid gates'}
           </span>
           <strong>
             {state.threshold !== null ? (
@@ -183,7 +220,13 @@ export default function Insights({
                 <p className="insight-empty">
                   {series[0]?.value == null
                     ? 'No data'
-                    : `${series[0].value.toFixed(kind === 'kdp' ? 2 : 1)} ${units}`}{' '}
+                    : `${series[0].value.toFixed(kind === 'kdp' ? 2 : 1)} ${units}${
+                        kind === 'vel' && series[0].value !== 0
+                          ? series[0].value < 0
+                            ? ' (inbound)'
+                            : ' (outbound)'
+                          : ''
+                      }`}{' '}
                   in this sweep.{' '}
                   {day && dualPol
                     ? 'Whole-day gate time series is stored for DBZ; switch to DBZ to plot the day history.'
@@ -198,7 +241,9 @@ export default function Insights({
                 ? 'its differential reflectivity (dB)'
                 : kind === 'kdp'
                   ? 'its specific differential phase (°/km)'
-                  : `how its ${units === 'dBZ' ? 'reflectivity' : 'rain rate'} changes through time`}
+                  : kind === 'vel'
+                    ? 'its radial Doppler velocity (m/s)'
+                    : `how its ${units === 'dBZ' ? 'reflectivity' : 'rain rate'} changes through time`}
               , and the cross-section will follow its azimuth.
             </p>
           )}
@@ -212,9 +257,11 @@ export default function Insights({
             <Histogram
               bins={bins}
               threshold={state.threshold}
+              absThreshold={absThreshold}
               units={dist.unit}
               min={dist.lo}
               max={kind === 'dbz' ? 60 : dist.hi}
+              palette={kind === 'vel' ? VELOCITY_PALETTE : undefined}
               label={dist.title}
             />
           ) : (

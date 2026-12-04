@@ -118,6 +118,10 @@ def _field_kind(name, var):
         'kdp' in meta or 'specific' in meta or 'phase' in meta
     ):
         return 'kdp', '°/km'
+    if units in ('m/s', 'm s-1', 'meters/second', 'meter/second', 'metres/second', 'metre/second') and (
+        ('vel' in meta or 'vrad' in meta or name.lower() in ('vr', 'vrh', 'vrv')) and 'width' not in meta
+    ):
+        return 'vel', 'm/s'
     return None
 
 
@@ -191,7 +195,7 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         var = group.variables[parts[-1]]
         kind_info = _field_kind(parts[-1], var)
         if kind_info is None:
-            raise ValueError('Only reflectivity (dBZ), ZDR (dB) and KDP (deg/km) fields are supported.')
+            raise ValueError('Only reflectivity (dBZ), ZDR (dB), KDP (deg/km) and Doppler velocity (VEL, m/s) fields are supported.')
         field_kind, field_units = kind_info
         wrapped_u16 = _is_wrapped_u16(var)
         var_scale = float(getattr(var, 'scale_factor', 1.0)) if wrapped_u16 else 1.0
@@ -284,6 +288,8 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
             values[(values < -20) | (values > 20)] = np.nan
         elif field_kind == 'kdp':
             values[(values < -20) | (values > 40)] = np.nan
+        elif field_kind == 'vel':
+            values[(values < -100) | (values > 100)] = np.nan
         else:
             values[(values < -80) | (values > 100)] = np.nan
         lat = _scalar(group, ['latitude', 'lat', 'radar_latitude'], _scalar(ds, ['latitude', 'lat', 'radar_latitude']))
@@ -308,9 +314,27 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
                 timestamp = num2date(value, time_var.units, calendar=getattr(time_var, 'calendar', 'standard')).isoformat() + 'Z'
             except (ValueError, IndexError, TypeError):
                 pass
-        return {'timestamp': timestamp, 'synthetic': False, 'latitude': lat, 'longitude': lon,
-                'elevation': elevation, 'azimuths': az.tolist(), 'ranges': ranges.tolist(),
-                'values': [[float(v) if math.isfinite(v) else None for v in row] for row in values],
-                'field': field, 'units': field_units, 'sweep': sweep,
-                'source': 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction',
-                'processing': {'version': VERSION, 'ray_stride': ray_step, 'gate_stride': gate_step, 'display_subsampled': ray_step > 1 or gate_step > 1}}
+        nyquist = None
+        if field_kind == 'vel':
+            nyq_var = _find(group, ['nyquist_velocity'])
+            if nyq_var is not None:
+                nv = np.ma.asarray(
+                    nyq_var[az_slice]
+                    if nyq_var.size == az_var.size
+                    else nyq_var[sweep:sweep + 1]
+                    if nyq_var.size == _sweeps(group)
+                    else nyq_var[:]
+                )
+                comp = nv.compressed() if hasattr(nv, 'compressed') else np.asarray(nv).ravel()
+                comp = comp[np.isfinite(comp) & (comp > 0)]
+                if len(comp):
+                    nyquist = round(float(np.median(comp)), 2)
+        result = {'timestamp': timestamp, 'synthetic': False, 'latitude': lat, 'longitude': lon,
+                  'elevation': elevation, 'azimuths': az.tolist(), 'ranges': ranges.tolist(),
+                  'values': [[float(v) if math.isfinite(v) else None for v in row] for row in values],
+                  'field': field, 'units': field_units, 'sweep': sweep,
+                  'source': 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction',
+                  'processing': {'version': VERSION, 'ray_stride': ray_step, 'gate_stride': gate_step, 'display_subsampled': ray_step > 1 or gate_step > 1}}
+        if nyquist is not None:
+            result['nyquist_velocity'] = nyquist
+        return result

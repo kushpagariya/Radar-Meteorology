@@ -15,6 +15,7 @@ export type Scan = {
   units: string;
   source: string;
   sweep: number;
+  nyquist_velocity?: number;
 };
 export type Gate = { az: number; range: number };
 
@@ -51,6 +52,21 @@ export const DIVERGING = [
   '#e49a76',
   '#cc6449',
   '#a23a33',
+];
+/** 12-step diverging scale for Doppler velocity: blue = inbound (< 0), warm red = outbound (> 0). */
+export const VELOCITY_PALETTE = [
+  '#1e456e',
+  '#2b5d8c',
+  '#4a86b4',
+  '#7fb0d3',
+  '#b8d6e8',
+  '#e6eff2',
+  '#f4ece4',
+  '#f2cdb3',
+  '#e49a76',
+  '#cc6449',
+  '#a23a33',
+  '#752320',
 ];
 
 export function colorFor(value: number, min = 0, max = 60, palette = PALETTE) {
@@ -184,8 +200,9 @@ export function valueAt(scan: Scan, gate: Gate) {
   return idx ? (scan.values[idx.ai]?.[idx.ri] ?? null) : null;
 }
 
-export function scanStats(scan: Scan, threshold: number | null = null) {
-  let max = -Infinity,
+export function scanStats(scan: Scan, threshold: number | null = null, absThreshold = false) {
+  let min = Infinity,
+    max = -Infinity,
     sum = 0,
     count = 0,
     area = 0;
@@ -194,13 +211,16 @@ export function scanStats(scan: Scan, threshold: number | null = null) {
   scan.values.forEach((row) =>
     row.forEach((v, ri) => {
       if (v === null || !Number.isFinite(v)) return;
+      min = Math.min(min, v);
       max = Math.max(max, v);
       sum += v;
       count++;
-      if (threshold !== null && v >= threshold) area += scan.ranges[ri] * dr * ((dTheta * Math.PI) / 180);
+      const cmp = absThreshold ? Math.abs(v) : v;
+      if (threshold !== null && cmp >= threshold) area += scan.ranges[ri] * dr * ((dTheta * Math.PI) / 180);
     }),
   );
   return {
+    min: count ? min : 0,
     max: count ? max : 0,
     mean: count ? sum / count : 0,
     count,
@@ -342,12 +362,14 @@ export const SOURCE_FIELDS: Record<string, string> = {
   DBZE: 'DBZE · enhanced',
   ZDR: 'ZDR · differential reflectivity',
   KDP: 'KDP · specific diff. phase',
+  VEL: 'VEL · Doppler velocity',
 };
 export const DBZ_FIELDS = SOURCE_FIELDS;
 export const ZDR_SCALE = { min: -3, max: 6, threshold: 1.5 };
 export const KDP_SCALE = { min: -0.5, max: 2.5, threshold: 0.5 };
+export const VEL_SCALE = { min: -20, max: 20, threshold: 10 };
 
-export type PolarKind = 'dbz' | 'zdr' | 'kdp';
+export type PolarKind = 'dbz' | 'zdr' | 'kdp' | 'vel';
 
 export function isZdrName(name?: string, units?: string) {
   if (units?.trim().toLowerCase() === 'db') return true;
@@ -361,9 +383,20 @@ export function isKdpName(name?: string, units?: string) {
   return !!name && /kdp|specific_differential_phase/i.test(name);
 }
 
+export function isVelName(name?: string, units?: string) {
+  const u = units?.trim().toLowerCase();
+  if (
+    (u === 'm/s' || u === 'm s-1' || u === 'meters/second' || u === 'meter/second') &&
+    !/width/i.test(name ?? '')
+  )
+    return true;
+  return !!name && /\b(vel|vrad|vr)\b|velocity/i.test(name);
+}
+
 export function polarKind(name?: string, units?: string): PolarKind {
   if (isZdrName(name, units)) return 'zdr';
   if (isKdpName(name, units)) return 'kdp';
+  if (isVelName(name, units)) return 'vel';
   return 'dbz';
 }
 
@@ -371,6 +404,7 @@ export const POLAR_SCALES: Record<PolarKind, { min: number; max: number; thresho
   dbz: { min: 0, max: 60, threshold: 40 },
   zdr: ZDR_SCALE,
   kdp: KDP_SCALE,
+  vel: VEL_SCALE,
 };
 
 /** "12:00 UTC" from an ISO timestamp. */

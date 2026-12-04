@@ -16,6 +16,8 @@ type Props = {
   compact?: boolean;
   /** Raw stored values below this are faded. */
   threshold?: number | null;
+  /** Compare |value| >= threshold (used for signed Doppler velocity). */
+  absThreshold?: boolean;
   pin?: Gate | null;
   onPin?: (gate: Gate | null) => void;
   label?: string;
@@ -50,6 +52,7 @@ export default function Plot({
   rings = true,
   compact = false,
   threshold = null,
+  absThreshold = false,
   pin = null,
   onPin,
   label,
@@ -148,7 +151,7 @@ export default function Plot({
           ctx.arc(cx, cy, inner, angle + width / 2 + 0.003, angle - width / 2, true);
           ctx.closePath();
           ctx.fillStyle = colorFor(transform(raw), min, max, palette);
-          const faded = threshold !== null && raw < threshold;
+          const faded = threshold !== null && (absThreshold ? Math.abs(raw) : raw) < threshold;
           ctx.globalAlpha = faded ? 0.14 : map ? 0.78 : 0.94;
           ctx.fill();
         });
@@ -246,7 +249,25 @@ export default function Plot({
     observer.observe(canvas);
     draw();
     return () => observer.disconnect();
-  }, [scan, transform, palette, range, min, max, map, rings, compact, pan, zoom, ref, threshold, pin, probe, dark]);
+  }, [
+    scan,
+    transform,
+    palette,
+    range,
+    min,
+    max,
+    map,
+    rings,
+    compact,
+    pan,
+    zoom,
+    ref,
+    threshold,
+    absThreshold,
+    pin,
+    probe,
+    dark,
+  ]);
 
   function locate(e: React.PointerEvent<HTMLCanvasElement>): Gate {
     const box = e.currentTarget.getBoundingClientRect(),

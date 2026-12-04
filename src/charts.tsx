@@ -13,6 +13,7 @@ export function CrossSection({
   max,
   transform,
   units,
+  palette = PALETTE,
   pinRange,
   beamwidth = BEAMWIDTH_DEG,
   canvasRef,
@@ -24,6 +25,7 @@ export function CrossSection({
   max: number;
   transform: (v: number) => number;
   units: string;
+  palette?: string[];
   pinRange?: number | null;
   beamwidth?: number;
   canvasRef?: React.RefObject<HTMLCanvasElement | null>;
@@ -104,7 +106,7 @@ export function CrossSection({
           ctx.lineTo(X(r1) + 0.5, Y(beamHeight(r1, hi)));
           ctx.lineTo(X(r0), Y(beamHeight(r0, hi)));
           ctx.closePath();
-          ctx.fillStyle = colorFor(transform(v), min, max, PALETTE);
+          ctx.fillStyle = colorFor(transform(v), min, max, palette);
           ctx.fill();
         });
         // Beam centre line and elevation label
@@ -154,7 +156,7 @@ export function CrossSection({
     observer.observe(canvas);
     draw();
     return () => observer.disconnect();
-  }, [sweeps, azimuth, range, min, max, transform, topKm, pinRange, ref, beamwidth, dark]);
+  }, [sweeps, azimuth, range, min, max, transform, palette, topKm, pinRange, ref, beamwidth, dark]);
 
   function move(e: React.PointerEvent<HTMLCanvasElement>) {
     const box = e.currentTarget.getBoundingClientRect();
@@ -303,16 +305,20 @@ export function TimeSeries({
 export function Histogram({
   bins,
   threshold,
+  absThreshold = false,
   units = 'dBZ',
   min = 0,
   max = 60,
+  palette = PALETTE,
   label = 'Reflectivity distribution',
 }: {
   bins: { from: number; to: number; count: number }[];
   threshold: number | null;
+  absThreshold?: boolean;
   units?: string;
   min?: number;
   max?: number;
+  palette?: string[];
   label?: string;
 }) {
   const W = 320,
@@ -330,7 +336,9 @@ export function Histogram({
     >
       {bins.map((b, i) => {
         const hgt = (b.count / top) * (H - pad.t - pad.b);
-        const faded = threshold !== null && b.to <= threshold;
+        const faded =
+          threshold !== null &&
+          (absThreshold ? Math.abs((b.from + b.to) / 2) < threshold : b.to <= threshold);
         return (
           <g key={b.from}>
             <rect
@@ -339,7 +347,7 @@ export function Histogram({
               width={bw - 2}
               height={hgt}
               rx={1.5}
-              fill={colorFor(b.from + 0.01, min, max)}
+              fill={colorFor(b.from + 0.01, min, max, palette)}
               opacity={faded ? 0.25 : 1}
             >
               <title>

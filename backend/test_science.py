@@ -32,6 +32,11 @@ def write_fixture(path, packed=False):
         zdr.units='dB';zdr[:]=np.linspace(-2.5,5.0,32).reshape(values.shape)
         kdp=ds.createVariable('KDP','f4',dims,fill_value=-9999.0)
         kdp.units='deg/km';kdp[:]=np.linspace(-0.5,3.5,32).reshape(values.shape)
+        vel=ds.createVariable('VEL','f4',dims,fill_value=-9999.0)
+        vel.units='m/s';vel[:]=np.linspace(-18.0,18.0,32).reshape(values.shape)
+        nyq=ds.createVariable('nyquist_velocity','f4',('time',));nyq.units='m/s';nyq[:]=19.97
+        width=ds.createVariable('WIDTH','f4',dims,fill_value=-9999.0)
+        width.units='m/s';width[:]=1.5
         phidp=ds.createVariable('PHIDP','f4',dims,fill_value=-9999.0)
         phidp.units='deg';phidp[:]=90.0
         snr=ds.createVariable('SNR','f4',dims,fill_value=-9999.0)
@@ -58,9 +63,10 @@ class ScienceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'fixture.nc';write_fixture(path)
             fields={f['name']:f for f in inspect_netcdf(path)['fields']}
-            self.assertEqual(set(fields.keys()),{'DBZH','ZDR','KDP'})
+            self.assertEqual(set(fields.keys()),{'DBZH','ZDR','KDP','VEL'})
             self.assertEqual(fields['ZDR']['units'],'dB')
             self.assertEqual(fields['KDP']['units'],'deg/km')
+            self.assertEqual(fields['VEL']['units'],'m/s')
             scan=read_scan(path,'DBZH',1)
             self.assertAlmostEqual(scan['ranges'][0],.1);self.assertAlmostEqual(scan['elevation'],1.5)
             self.assertEqual(scan['values'][0],[16,17,18,19]);self.assertTrue(scan['timestamp'].startswith('2026-07-15T00:04:00'))
@@ -70,17 +76,24 @@ class ScienceTests(unittest.TestCase):
             kdp_scan=read_scan(path,'KDP',0)
             self.assertEqual(kdp_scan['units'],'°/km')
             self.assertAlmostEqual(kdp_scan['values'][0][0],-0.5,places=4)
-            with self.assertRaisesRegex(ValueError,'KDP'):
+            vel_scan=read_scan(path,'VEL',0)
+            self.assertEqual(vel_scan['units'],'m/s')
+            self.assertAlmostEqual(vel_scan['nyquist_velocity'],19.97,places=2)
+            self.assertAlmostEqual(vel_scan['values'][0][0],-18.0,places=4)
+            with self.assertRaisesRegex(ValueError,'Doppler velocity'):
                 read_scan(path,'SNR',0)
-            with self.assertRaisesRegex(ValueError,'KDP'):
+            with self.assertRaisesRegex(ValueError,'Doppler velocity'):
                 read_scan(path,'PHIDP',0)
+            with self.assertRaisesRegex(ValueError,'Doppler velocity'):
+                read_scan(path,'WIDTH',0)
     def test_packed_ray_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'packed.nc';write_fixture(path,True)
-            self.assertEqual(len(inspect_netcdf(path)['fields']),3)
+            self.assertEqual(len(inspect_netcdf(path)['fields']),4)
             self.assertEqual(read_scan(path,'DBZH',1)['values'][0],[16,17,18,19])
             self.assertEqual(read_scan(path,'ZDR',1)['units'],'dB')
             self.assertEqual(read_scan(path,'KDP',1)['units'],'°/km')
+            self.assertEqual(read_scan(path,'VEL',1)['units'],'m/s')
     def test_wrapped_sigmet_kdp_decoding(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'sigmet_kdp.nc';write_fixture(path,True)
@@ -129,6 +142,8 @@ class ScienceTests(unittest.TestCase):
                 self.assertEqual(zdr.status_code,200,zdr.text);self.assertEqual(zdr.json()['units'],'dB')
                 kdp=client.get(f'/api/files/{file_id}/scan',params={'field':'KDP','sweep':0})
                 self.assertEqual(kdp.status_code,200,kdp.text);self.assertEqual(kdp.json()['units'],'°/km')
+                vel=client.get(f'/api/files/{file_id}/scan',params={'field':'VEL','sweep':0})
+                self.assertEqual(vel.status_code,200,vel.text);self.assertEqual(vel.json()['units'],'m/s')
                 listed=client.get('/api/files').json()
                 self.assertEqual([f['id'] for f in listed],[file_id]);self.assertNotIn('_path',listed[0])
                 self.assertEqual(client.delete(f'/api/files/{file_id}').status_code,200)

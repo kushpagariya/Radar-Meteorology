@@ -50,9 +50,9 @@ export default function ControlPanel({
   const preset = ZR_PRESETS.find((p) => p.id === state.zr) ?? ZR_PRESETS[0];
   const showsRain = (kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum';
   const fixedScale = state.view === 'accum' || (state.view === 'compare' && state.compareMode === 'diff');
-  const decimalScale = kind !== 'dbz';
+  const decimalScale = kind === 'zdr' || kind === 'kdp';
   const minGap = decimalScale ? 0.5 : 1;
-  const thresholdUnit = kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : 'dBZ';
+  const thresholdUnit = kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : kind === 'vel' ? 'm/s' : 'dBZ';
   const tz = useTimeZone();
   const [resetDone, setResetDone] = useState(false);
   const resetTimer = useRef<number | undefined>(undefined);
@@ -125,6 +125,16 @@ export default function ControlPanel({
               <option value="kdp">Specific diff. phase · °/km</option>
             </select>
             <span className="field-note">Phase shift rate · high °/km = heavy liquid rain</span>
+          </>
+        ) : kind === 'vel' ? (
+          <>
+            <select value="vel" disabled>
+              <option value="vel">Doppler velocity · m/s</option>
+            </select>
+            <span className="field-note">
+              &lt; 0 inbound · &gt; 0 outbound
+              {scan?.nyquist_velocity ? ` · Nyquist ±${scan.nyquist_velocity} m/s` : ''}
+            </span>
           </>
         ) : (
           <select
@@ -282,7 +292,7 @@ export default function ControlPanel({
             <input
               type="number"
               value={state.min}
-              min={-40}
+              min={kind === 'vel' ? -100 : -40}
               max={state.max - minGap}
               step={decimalScale ? 0.5 : 1}
               onChange={(e) => {
@@ -297,7 +307,17 @@ export default function ControlPanel({
               type="number"
               value={state.max}
               min={state.min + minGap}
-              max={kind === 'zdr' ? 20 : kind === 'kdp' ? 40 : state.field === 'rainfall' ? 500 : 100}
+              max={
+                kind === 'zdr'
+                  ? 20
+                  : kind === 'kdp'
+                    ? 40
+                    : kind === 'vel'
+                      ? 100
+                      : state.field === 'rainfall'
+                        ? 500
+                        : 100
+              }
               step={decimalScale ? 0.5 : 1}
               onChange={(e) => {
                 const v = Number(e.target.value);
@@ -318,7 +338,7 @@ export default function ControlPanel({
             checked={state.threshold !== null}
             onChange={(e) => set({ threshold: e.target.checked ? POLAR_SCALES[kind].threshold : null })}
           />
-          <span>Highlight ≥</span>
+          <span>{kind === 'vel' ? 'Highlight |v| ≥' : 'Highlight ≥'}</span>
         </label>
         <label className="inline-number">
           <span className="visually-hidden">Highlight threshold in {thresholdUnit}</span>
@@ -326,9 +346,9 @@ export default function ControlPanel({
             type="number"
             value={state.threshold ?? POLAR_SCALES[kind].threshold}
             disabled={state.threshold === null}
-            min={kind === 'zdr' ? -10 : kind === 'kdp' ? -5 : -20}
+            min={kind === 'zdr' ? -10 : kind === 'kdp' ? -5 : kind === 'vel' ? 0 : -20}
             max={kind === 'zdr' ? 15 : kind === 'kdp' ? 20 : 80}
-            step={kind === 'kdp' ? 0.25 : kind === 'zdr' ? 0.5 : 5}
+            step={kind === 'kdp' ? 0.25 : kind === 'zdr' ? 0.5 : kind === 'vel' ? 2 : 5}
             onChange={(e) => {
               const v = Number(e.target.value);
               if (Number.isFinite(v)) set({ threshold: v });

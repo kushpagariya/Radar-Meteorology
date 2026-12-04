@@ -37,7 +37,13 @@ import CalendarDropdown from './CalendarDropdown';
 import Insights from './Insights';
 import Library from './Library';
 import Methods from './Methods';
-import PlotPanel, { accumScale, DIFF_SCALE, KDP_DIFF_SCALE, ZDR_DIFF_SCALE } from './PlotPanel';
+import PlotPanel, {
+  accumScale,
+  DIFF_SCALE,
+  KDP_DIFF_SCALE,
+  VEL_DIFF_SCALE,
+  ZDR_DIFF_SCALE,
+} from './PlotPanel';
 import { exportCsv, exportJson, exportPng } from './exporters';
 import {
   dayOf,
@@ -159,7 +165,15 @@ export default function Dashboard({ page }: { page: Page }) {
     [kind, state.field, state.a, state.b],
   );
   const units =
-    kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : state.field === 'rainfall' ? 'mm/hr' : 'dBZ';
+    kind === 'zdr'
+      ? 'dB'
+      : kind === 'kdp'
+        ? '°/km'
+        : kind === 'vel'
+          ? 'm/s'
+          : state.field === 'rainfall'
+            ? 'mm/hr'
+            : 'dBZ';
 
   // Keep the URL in sync so any view can be shared or bookmarked.
   useEffect(() => {
@@ -502,13 +516,25 @@ export default function Dashboard({ page }: { page: Page }) {
       sweeps,
       transform,
       kind,
-      units: isDiff ? (kind === 'zdr' ? 'ΔdB' : kind === 'kdp' ? 'Δ°/km' : 'ΔdBZ') : isAccum ? 'mm' : units,
+      units: isDiff
+        ? kind === 'zdr'
+          ? 'ΔdB'
+          : kind === 'kdp'
+            ? 'Δ°/km'
+            : kind === 'vel'
+              ? 'Δm/s'
+              : 'ΔdBZ'
+        : isAccum
+          ? 'mm'
+          : units,
       scale: isDiff
         ? kind === 'zdr'
           ? ZDR_DIFF_SCALE
           : kind === 'kdp'
             ? KDP_DIFF_SCALE
-            : DIFF_SCALE
+            : kind === 'vel'
+              ? VEL_DIFF_SCALE
+              : DIFF_SCALE
         : isAccum
           ? accumScale(displayed)
           : { min: state.min, max: state.max },

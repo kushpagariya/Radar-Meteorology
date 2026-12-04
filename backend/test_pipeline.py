@@ -131,7 +131,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(client.get('/api/archive/2025-09-15/volumes/9/product').status_code, 404)
                 r = client.get('/api/archive/2025-09-15/accumulation', params={'a': 250, 'b': 1.2})
                 self.assertEqual(r.status_code, 200); self.assertEqual(r.json()['accumulation']['a'], 250)
-                self.assertEqual(client.get('/api/archive/2025-09-15/volumes/0/sweep', params={'field': 'VEL'}).status_code, 422)
+                self.assertEqual(client.get('/api/archive/2025-09-15/volumes/0/sweep', params={'field': 'WIDTH'}).status_code, 422)
         finally:
             app_module.archive = original
 

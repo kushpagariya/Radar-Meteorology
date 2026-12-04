@@ -20,6 +20,7 @@ type Props = {
   max?: number;
   rings?: boolean;
   threshold?: number | null;
+  absThreshold?: boolean;
   pin?: Gate | null;
   onPin?: (gate: Gate | null) => void;
   label?: string;
@@ -108,6 +109,7 @@ function drawPpi(
   max: number,
   palette: string[],
   threshold: number | null,
+  absThreshold: boolean,
 ) {
   canvas.width = canvas.height = IMAGE_PX;
   const ctx = canvas.getContext('2d')!;
@@ -124,13 +126,14 @@ function drawPpi(
       if (raw == null || r > range) return;
       const inner = (ri ? (scan.ranges[ri - 1] + r) / 2 : Math.max(0, r - (scan.ranges[1] - r) / 2)) * scale;
       const outer =
-        (ri < scan.ranges.length - 1 ? (r + scan.ranges[ri + 1]) / 2 : r + (r - scan.ranges[ri - 1]) / 2) * scale;
+        (ri < scan.ranges.length - 1 ? (r + scan.ranges[ri + 1]) / 2 : r + (r - scan.ranges[ri - 1]) / 2) *
+        scale;
       ctx.beginPath();
       ctx.arc(c, c, outer, angle - width / 2, angle + width / 2 + 0.003);
       ctx.arc(c, c, inner, angle + width / 2 + 0.003, angle - width / 2, true);
       ctx.closePath();
       ctx.fillStyle = colorFor(transform(raw), min, max, palette);
-      ctx.globalAlpha = threshold !== null && raw < threshold ? 0.14 : 1;
+      ctx.globalAlpha = threshold !== null && (absThreshold ? Math.abs(raw) : raw) < threshold ? 0.14 : 1;
       ctx.fill();
     });
   }
@@ -147,6 +150,7 @@ export default function RegionalMap({
   max = 60,
   rings = true,
   threshold = null,
+  absThreshold = false,
   pin = null,
   onPin,
   label,
@@ -222,13 +226,28 @@ export default function RegionalMap({
     // detectRetina asks for one zoom level finer on high-DPI screens, so tiles stay sharp.
     const opts = { maxZoom: 18, detectRetina: true };
     const layers = [
-      L.tileLayer(b.url, { ...opts, attribution: b.attribution, maxNativeZoom: b.maxZoom, className: b.className }),
+      L.tileLayer(b.url, {
+        ...opts,
+        attribution: b.attribution,
+        maxNativeZoom: b.maxZoom,
+        className: b.className,
+      }),
       ...(b.overlay
-        ? [L.tileLayer(b.overlay.url, { ...opts, maxNativeZoom: b.overlay.maxZoom, className: b.overlay.className, opacity: 0.85 })]
+        ? [
+            L.tileLayer(b.overlay.url, {
+              ...opts,
+              maxNativeZoom: b.overlay.maxZoom,
+              className: b.overlay.className,
+              opacity: 0.85,
+            }),
+          ]
         : []),
     ];
     layers.forEach((l) => l.addTo(m));
-    layers.slice().reverse().forEach((l) => l.bringToBack());
+    layers
+      .slice()
+      .reverse()
+      .forEach((l) => l.bringToBack());
     return () => layers.forEach((l) => l.remove());
   }, [base]);
 
@@ -268,7 +287,7 @@ export default function RegionalMap({
     const m = map.current;
     if (!m || !Number.isFinite(lat0) || !Number.isFinite(lon0)) return;
     const c = canvas.current!;
-    drawPpi(c, scan, transform, range, min, max, palette, threshold);
+    drawPpi(c, scan, transform, range, min, max, palette, threshold, absThreshold);
     let cancelled = false;
     c.toBlob((blob) => {
       if (!blob || cancelled) return;
@@ -278,14 +297,21 @@ export default function RegionalMap({
       } else {
         radarLayer.current = L.imageOverlay(url, radarBounds(), { opacity, interactive: false }).addTo(m);
       }
-      if (imageUrl.current) setTimeout(((old) => () => URL.revokeObjectURL(old))(imageUrl.current), 1000);
+      if (imageUrl.current)
+        setTimeout(
+          (
+            (old) => () =>
+              URL.revokeObjectURL(old)
+          )(imageUrl.current),
+          1000,
+        );
       imageUrl.current = url;
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scan, transform, range, min, max, palette, threshold, lat0, lon0]);
+  }, [scan, transform, range, min, max, palette, threshold, absThreshold, lat0, lon0]);
 
   useEffect(() => {
     radarLayer.current?.setOpacity(opacity);
@@ -316,7 +342,12 @@ export default function RegionalMap({
         }).addTo(g);
         L.marker(toLatLng({ az: 0, range: r }), {
           interactive: false,
-          icon: L.divIcon({ className: 'rm-ring-label', html: `${r} km`, iconSize: [52, 14], iconAnchor: [-4, 7] }),
+          icon: L.divIcon({
+            className: 'rm-ring-label',
+            html: `${r} km`,
+            iconSize: [52, 14],
+            iconAnchor: [-4, 7],
+          }),
         }).addTo(g);
       });
     }
@@ -338,7 +369,13 @@ export default function RegionalMap({
       dashArray: '3 5',
       interactive: false,
     }).addTo(g);
-    L.circleMarker(toLatLng(pin), { radius: 6, weight: 2, color: '#1e3f3f', fillColor: '#ffffff', fillOpacity: 1 }).addTo(g);
+    L.circleMarker(toLatLng(pin), {
+      radius: 6,
+      weight: 2,
+      color: '#1e3f3f',
+      fillColor: '#ffffff',
+      fillOpacity: 1,
+    }).addTo(g);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin, range, lat0, lon0]);
 

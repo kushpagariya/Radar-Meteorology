@@ -13,6 +13,7 @@ import {
   steppedGradient,
   TIMES,
   utcClock,
+  VELOCITY_PALETTE,
   type ArchiveCatalog,
   type PolarKind,
   type Scan,
@@ -33,6 +34,7 @@ const NO_SCANS: Scan[] = [];
 export const DIFF_SCALE = { min: -20, max: 20 };
 export const ZDR_DIFF_SCALE = { min: -4, max: 4 };
 export const KDP_DIFF_SCALE = { min: -2, max: 2 };
+export const VEL_DIFF_SCALE = { min: -20, max: 20 };
 export const ACCUM_WINDOWS = [1, 3, 6, 24];
 
 /** Accumulation colour scale: 12 equal steps up to a round maximum that fits the data. */
@@ -162,7 +164,7 @@ export function Colorbar({
   max: number;
   palette: string[];
 }) {
-  const edges = palette.length / 2;
+  const edges = min === -max && palette.length === 12 ? 4 : palette.length / 2;
   return (
     <div className="colorbar-row">
       <span>{label}</span>
@@ -329,14 +331,18 @@ export default function PlotPanel(props: Props) {
   useEffect(() => onDisplayed(displayed), [displayed, onDisplayed]);
 
   const sectionAz = state.pin?.az ?? 270;
+  const palette = kind === 'vel' ? VELOCITY_PALETTE : PALETTE;
+  const absThreshold = kind === 'vel';
   const fieldLabel =
     kind === 'zdr'
       ? 'Differential reflectivity'
       : kind === 'kdp'
         ? 'Specific diff. phase'
-        : state.field === 'reflectivity'
-          ? 'Reflectivity'
-          : 'Rainfall rate';
+        : kind === 'vel'
+          ? 'Doppler velocity'
+          : state.field === 'reflectivity'
+            ? 'Reflectivity'
+            : 'Rainfall rate';
   const timeLabel = (i: number) => (day ? `${utcClock(catalog!.volumes[i].start)} UTC` : `${TIMES[i]} UTC`);
 
   function onTabKey(e: React.KeyboardEvent, i: number) {
@@ -370,7 +376,7 @@ export default function PlotPanel(props: Props) {
           : '';
 
   let body: React.ReactNode;
-  let legend = { label: fieldLabel, units, min: state.min, max: state.max, palette: PALETTE };
+  let legend = { label: fieldLabel, units, min: state.min, max: state.max, palette };
   let footnote: React.ReactNode = null;
 
   if (loading) {
@@ -434,6 +440,7 @@ export default function PlotPanel(props: Props) {
         max={state.max}
         transform={transform}
         units={units}
+        palette={palette}
         pinRange={state.pin?.range}
         beamwidth={catalog?.site.beamwidth_deg}
         canvasRef={canvasRef}
@@ -467,7 +474,7 @@ export default function PlotPanel(props: Props) {
       </div>
     );
   } else if (state.view === 'compare' && pair) {
-    const shortName = kind === 'zdr' ? 'ZDR' : kind === 'kdp' ? 'KDP' : 'DBZ';
+    const shortName = kind === 'zdr' ? 'ZDR' : kind === 'kdp' ? 'KDP' : kind === 'vel' ? 'VEL' : 'DBZ';
     const productNote = day
       ? dualPol
         ? ` · ${scan?.elevation.toFixed(1) ?? '0.5'}° ${shortName} sweep`
@@ -475,8 +482,16 @@ export default function PlotPanel(props: Props) {
       : '';
     if (state.compareMode === 'diff') {
       if (diff) {
-        const diffScale = kind === 'zdr' ? ZDR_DIFF_SCALE : kind === 'kdp' ? KDP_DIFF_SCALE : DIFF_SCALE;
-        const diffUnits = kind === 'zdr' ? 'ΔdB' : kind === 'kdp' ? 'Δ°/km' : 'ΔdBZ';
+        const diffScale =
+          kind === 'zdr'
+            ? ZDR_DIFF_SCALE
+            : kind === 'kdp'
+              ? KDP_DIFF_SCALE
+              : kind === 'vel'
+                ? VEL_DIFF_SCALE
+                : DIFF_SCALE;
+        const diffUnits =
+          kind === 'zdr' ? 'ΔdB' : kind === 'kdp' ? 'Δ°/km' : kind === 'vel' ? 'Δm/s' : 'ΔdBZ';
         legend = { label: 'Change', units: diffUnits, ...diffScale, palette: DIVERGING };
         body = (
           <Plot
@@ -519,11 +534,13 @@ export default function PlotPanel(props: Props) {
                 scan={pair[k]}
                 transform={transform}
                 units={units}
+                palette={palette}
                 range={state.range}
                 min={state.min}
                 max={state.max}
                 rings={state.rings}
                 threshold={state.threshold}
+                absThreshold={absThreshold}
                 pin={state.pin}
                 onPin={(pin) => set({ pin })}
                 canvasRef={k ? canvasRef : undefined}
@@ -621,11 +638,13 @@ export default function PlotPanel(props: Props) {
         scan={scan}
         transform={transform}
         units={units}
+        palette={palette}
         range={state.range}
         min={state.min}
         max={state.max}
         rings={state.rings}
         threshold={state.threshold}
+        absThreshold={absThreshold}
         pin={state.pin}
         onPin={(pin) => set({ pin })}
         label={day ? `${catalog!.site.name} · ${timeLabel(state.time)}` : undefined}
@@ -638,12 +657,14 @@ export default function PlotPanel(props: Props) {
         scan={scan}
         transform={transform}
         units={units}
+        palette={palette}
         range={state.range}
         min={state.min}
         max={state.max}
         map={false}
         rings={state.rings}
         threshold={state.threshold}
+        absThreshold={absThreshold}
         pin={state.pin}
         onPin={(pin) => set({ pin })}
         label={day ? `${catalog!.site.name} · ${timeLabel(state.time)}` : undefined}

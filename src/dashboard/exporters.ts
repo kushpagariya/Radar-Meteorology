@@ -4,6 +4,7 @@ import {
   nearestGate,
   PALETTE,
   DIVERGING,
+  VELOCITY_PALETTE,
   VERSION,
   type PolarKind,
   type Scan,
@@ -35,6 +36,7 @@ const FIELD_PROVENANCE: Record<PolarKind, string> = {
   dbz: 'reflectivity',
   zdr: 'differential_reflectivity',
   kdp: 'specific_differential_phase',
+  vel: 'radial_velocity',
 };
 
 function provenance(ctx: ExportContext) {
@@ -48,6 +50,7 @@ function provenance(ctx: ExportContext) {
       sweep: scan.sweep,
       latitude: scan.latitude,
       longitude: scan.longitude,
+      nyquist_velocity_m_s: kind === 'vel' ? (scan.nyquist_velocity ?? null) : undefined,
       description: scan.source,
     },
     view: VIEW_NAMES[state.view],
@@ -59,7 +62,8 @@ function provenance(ctx: ExportContext) {
       ...scale,
       range_km: state.range,
       threshold: state.threshold,
-      threshold_units: kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : 'dBZ',
+      threshold_units: kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : kind === 'vel' ? 'm/s' : 'dBZ',
+      threshold_mode: state.threshold !== null && kind === 'vel' ? 'magnitude' : undefined,
     },
     rainfall_relation:
       (kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum'
@@ -168,7 +172,7 @@ export function exportPng(ctx: ExportContext) {
   );
   ctx2.drawImage(source, 0, 65 * k);
   const y = source.height + 85 * k;
-  const palette = units.startsWith('Δ') ? DIVERGING : PALETTE;
+  const palette = units.startsWith('Δ') ? DIVERGING : ctx.kind === 'vel' ? VELOCITY_PALETTE : PALETTE;
   const bw = (output.width - 40 * k) / palette.length;
   palette.forEach((c, i) => {
     ctx2.fillStyle = c;
