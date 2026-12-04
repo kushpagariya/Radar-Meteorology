@@ -25,8 +25,10 @@ import {
   demoScan,
   DEMO_RANGE_KM,
   formatDay,
+  isZdrName,
   rainRate,
   TIMES,
+  ZDR_SCALE,
   type ArchiveCatalog,
   type Scan,
 } from '../data';
@@ -35,7 +37,7 @@ import CalendarDropdown from './CalendarDropdown';
 import Insights from './Insights';
 import Library from './Library';
 import Methods from './Methods';
-import PlotPanel, { accumScale, DIFF_SCALE } from './PlotPanel';
+import PlotPanel, { accumScale, DIFF_SCALE, ZDR_DIFF_SCALE } from './PlotPanel';
 import { exportCsv, exportJson, exportPng } from './exporters';
 import {
   dayOf,
@@ -116,7 +118,6 @@ export default function Dashboard({ page }: { page: Page }) {
   const { service, setService, uploads, setUploads, archiveDays, refreshUploads } = useBackend();
   const [catalog, setCatalog] = useState<ArchiveCatalog | null>(null);
   const [realScan, setRealScan] = useState<Scan | null>(null);
-  const [sourceField, setSourceField] = useState('');
   const [sweep, setSweep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -145,13 +146,17 @@ export default function Dashboard({ page }: { page: Page }) {
     : realScan;
   const activeRange = demo ? DEMO_RANGE_KM : scan?.ranges.at(-1) || state.range;
   const sweepIndex = dayCatalog ? Math.max(0, dayCatalog.fixed_angles.indexOf(state.elevation)) : sweep;
-  const dayField = sourceField || 'DBZ';
+  const dayField = state.sf || 'DBZ';
+  const sourceField = day ? dayField : state.sf;
+  const activeUploadField = currentUpload?.fields.find((f) => f.name === sourceField);
+  const isZdr = !demo && isZdrName(sourceField, activeUploadField?.units ?? scan?.units);
 
   const transform = useMemo(
-    () => (state.field === 'rainfall' ? (v: number) => rainRate(v, state.a, state.b) : (v: number) => v),
-    [state.field, state.a, state.b],
+    () =>
+      !isZdr && state.field === 'rainfall' ? (v: number) => rainRate(v, state.a, state.b) : (v: number) => v,
+    [isZdr, state.field, state.a, state.b],
   );
-  const units = state.field === 'rainfall' ? 'mm/hr' : 'dBZ';
+  const units = isZdr ? 'dB' : state.field === 'rainfall' ? 'mm/hr' : 'dBZ';
 
   // Keep the URL in sync so any view can be shared or bookmarked.
   useEffect(() => {
@@ -201,8 +206,16 @@ export default function Dashboard({ page }: { page: Page }) {
 
   // Recover an uploaded source named in the URL once the file list arrives.
   useEffect(() => {
-    if (!demo && currentUpload && !sourceField) setSourceField(currentUpload.fields[0]?.name || '');
-  }, [demo, currentUpload, sourceField]);
+    if (demo || day || !currentUpload || state.sf) return;
+    const first = currentUpload.fields[0];
+    if (!first) return;
+    const zdr = isZdrName(first.name, first.units);
+    set(
+      zdr
+        ? { sf: first.name, field: 'reflectivity', min: ZDR_SCALE.min, max: ZDR_SCALE.max, threshold: null }
+        : { sf: first.name },
+    );
+  }, [demo, day, currentUpload, state.sf, set]);
 
   // Fall back to the demonstration if a linked upload no longer exists on the backend.
   useEffect(() => {
@@ -210,9 +223,7 @@ export default function Dashboard({ page }: { page: Page }) {
     const t = setTimeout(() => {
       if (!uploads.some((u) => u.id === state.source)) {
         set({ source: 'demo', range: DEMO_RANGE_KM });
-        setNotice(
-          'That uploaded file is no longer available. Choose data from the Data library.',
-        );
+        setNotice('That uploaded file is no longer available. Choose data from the Data library.');
       }
     }, 1500);
     return () => clearTimeout(t);
@@ -234,8 +245,8 @@ export default function Dashboard({ page }: { page: Page }) {
       ? dayCatalog && state.time < dayCatalog.volumes.length
         ? `/api/archive/${day}/volumes/${state.time}/sweep?field=${dayField}&sweep=${sweepIndex}`
         : null
-      : sourceField
-        ? `/api/files/${state.source}/scan?field=${encodeURIComponent(sourceField)}&sweep=${sweep}`
+      : state.sf
+        ? `/api/files/${state.source}/scan?field=${encodeURIComponent(state.sf)}&sweep=${sweep}`
         : null;
   useEffect(() => {
     if (!scanUrl) return;
@@ -275,8 +286,17 @@ export default function Dashboard({ page }: { page: Page }) {
 
   function selectDemo(time = DEFAULTS.time) {
     setRealScan(null);
-    setSourceField('');
-    set({ source: 'demo', time, elevation: 0.5, range: DEMO_RANGE_KM });
+    set({
+      source: 'demo',
+      sf: '',
+      field: 'reflectivity',
+      min: 0,
+      max: 60,
+      threshold: null,
+      time,
+      elevation: 0.5,
+      range: DEMO_RANGE_KM,
+    });
   }
 
   /** Opens an archive day on its busiest volume so the first view shows weather. */
@@ -290,12 +310,15 @@ export default function Dashboard({ page }: { page: Page }) {
         0,
       );
       setRealScan(null);
-      setSourceField('DBZ');
       setPlaying(false);
       setCatalog(c);
       const next: ViewState = {
         ...state,
         source: `day:${date}`,
+        sf: 'DBZ',
+        min: isZdr ? 0 : state.min,
+        max: isZdr ? (state.field === 'rainfall' ? 50 : 60) : state.max,
+        threshold: isZdr ? null : state.threshold,
         time: busiest,
         compareTime: Math.max(0, busiest - 3),
         elevation: c.fixed_angles[0],
@@ -310,9 +333,30 @@ export default function Dashboard({ page }: { page: Page }) {
     }
   }
 
+  function selectSourceField(nextField: string) {
+    const nextUnits = currentUpload?.fields.find((f) => f.name === nextField)?.units;
+    const nextZdr = isZdrName(nextField, nextUnits);
+    if (nextZdr === isZdr) {
+      set({ sf: nextField });
+    } else if (nextZdr) {
+      set({ sf: nextField, field: 'reflectivity', min: ZDR_SCALE.min, max: ZDR_SCALE.max, threshold: null });
+    } else {
+      set({ sf: nextField, field: 'reflectivity', min: 0, max: 60, threshold: null });
+    }
+  }
+
   function resetSettings() {
     setPlaying(false);
-    set({ ...DEFAULTS, source: state.source, range: activeRange });
+    const defaultSf = day ? 'DBZ' : currentUpload?.fields[0]?.name || '';
+    const defaultZdr = !demo && isZdrName(defaultSf, currentUpload?.fields[0]?.units);
+    set({
+      ...DEFAULTS,
+      source: state.source,
+      sf: defaultSf,
+      min: defaultZdr ? ZDR_SCALE.min : 0,
+      max: defaultZdr ? ZDR_SCALE.max : 60,
+      range: activeRange,
+    });
   }
 
   /** Uploads a zip, or the .nc files of a folder, and processes them into full days. */
@@ -397,10 +441,22 @@ export default function Dashboard({ page }: { page: Page }) {
   }
 
   function openUpload(item: Uploaded) {
-    setSourceField(item.fields[0]?.name || '');
+    const first = item.fields[0];
+    const firstZdr = isZdrName(first?.name, first?.units);
     setSweep(0);
     setPlaying(false);
-    const next = { ...state, source: item.id, view: 'ppi' as const, pin: null, range: FULL_RANGE };
+    const next: ViewState = {
+      ...state,
+      source: item.id,
+      sf: first?.name || '',
+      field: firstZdr ? 'reflectivity' : state.field,
+      min: firstZdr ? ZDR_SCALE.min : isZdr ? 0 : state.min,
+      max: firstZdr ? ZDR_SCALE.max : isZdr ? (state.field === 'rainfall' ? 50 : 60) : state.max,
+      threshold: firstZdr || isZdr ? null : state.threshold,
+      view: 'ppi',
+      pin: null,
+      range: FULL_RANGE,
+    };
     setState(next);
     window.location.hash = pageHash('workspace', writeState(next));
   }
@@ -439,8 +495,15 @@ export default function Dashboard({ page }: { page: Page }) {
       displayed,
       sweeps,
       transform,
-      units: isDiff ? 'ΔdBZ' : isAccum ? 'mm' : units,
-      scale: isDiff ? DIFF_SCALE : isAccum ? accumScale(displayed) : { min: state.min, max: state.max },
+      isZdr,
+      units: isDiff ? (isZdr ? 'ΔdB' : 'ΔdBZ') : isAccum ? 'mm' : units,
+      scale: isDiff
+        ? isZdr
+          ? ZDR_DIFF_SCALE
+          : DIFF_SCALE
+        : isAccum
+          ? accumScale(displayed)
+          : { min: state.min, max: state.max },
       canvas: canvas.current,
     };
     if (format === 'png') exportPng(ctx);
@@ -468,9 +531,7 @@ export default function Dashboard({ page }: { page: Page }) {
             >
               <Icon size={18} strokeWidth={1.5} />
               {label}
-              {id === 'library' && (
-                <span className="nav-count">{uploads.length + archiveDays.length}</span>
-              )}
+              {id === 'library' && <span className="nav-count">{uploads.length + archiveDays.length}</span>}
             </button>
           ))}
         </nav>
@@ -661,7 +722,10 @@ export default function Dashboard({ page }: { page: Page }) {
                 </div>
                 {dayCatalog && scan && (
                   <span className="dataset-time">
-                    {clockIn(tz, dayCatalog.volumes[Math.min(state.time, dayCatalog.volumes.length - 1)].start)}
+                    {clockIn(
+                      tz,
+                      dayCatalog.volumes[Math.min(state.time, dayCatalog.volumes.length - 1)].start,
+                    )}
                   </span>
                 )}
                 <span className={`data-badge ${demo ? '' : day ? 'observed' : 'uploaded'}`}>
@@ -683,8 +747,9 @@ export default function Dashboard({ page }: { page: Page }) {
                   scan={scan}
                   upload={currentUpload}
                   catalog={dayCatalog}
-                  sourceField={day ? dayField : sourceField}
-                  setSourceField={setSourceField}
+                  sourceField={sourceField}
+                  setSourceField={selectSourceField}
+                  isZdr={isZdr}
                   sweep={sweep}
                   setSweep={setSweep}
                   activeRange={activeRange}
@@ -696,7 +761,9 @@ export default function Dashboard({ page }: { page: Page }) {
                   scan={scan}
                   upload={currentUpload}
                   catalog={dayCatalog}
-                  sourceField={day ? dayField : sourceField}
+                  sourceField={sourceField}
+                  isZdr={isZdr}
+                  sweepIndex={sweepIndex}
                   busy={busy}
                   service={service}
                   transform={transform}
@@ -736,6 +803,7 @@ export default function Dashboard({ page }: { page: Page }) {
                 scan={scan}
                 transform={transform}
                 units={units}
+                isZdr={isZdr}
                 catalog={dayCatalog}
               />
               <p className="workspace-footnote">
@@ -769,7 +837,8 @@ export default function Dashboard({ page }: { page: Page }) {
         {/* Only speak up when something is wrong: no data can load without the local service. */}
         {!service && (
           <div className="service-warning" role="status">
-            <span className="status-dot" /> Data service not running. Start it with <code>npm run backend</code>.
+            <span className="status-dot" /> Data service not running. Start it with{' '}
+            <code>npm run backend</code>.
           </div>
         )}
       </div>

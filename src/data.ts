@@ -335,12 +335,20 @@ export type ArchiveCatalog = ArchiveDaySummary & {
   volumes: ArchiveVolume[];
 };
 
-export const DBZ_FIELDS: Record<string, string> = {
+export const SOURCE_FIELDS: Record<string, string> = {
   DBZ: 'DBZ · filtered reflectivity',
   DBZ_TOT: 'DBZ_TOT · unfiltered',
   DBZV: 'DBZV · vertical channel',
   DBZE: 'DBZE · enhanced',
+  ZDR: 'ZDR · differential reflectivity',
 };
+export const DBZ_FIELDS = SOURCE_FIELDS;
+export const ZDR_SCALE = { min: -3, max: 6, threshold: 1.5 };
+
+export function isZdrName(name?: string, units?: string) {
+  if (units?.trim().toLowerCase() === 'db') return true;
+  return !!name && /zdr|differential/i.test(name);
+}
 
 /** "12:00 UTC" from an ISO timestamp. */
 export function utcClock(iso: string) {

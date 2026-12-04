@@ -1,4 +1,4 @@
-import { DEMO_RANGE_KM, ZR_PRESETS, type Field, type Gate } from '../data';
+import { DEMO_RANGE_KM, isZdrName, ZDR_SCALE, ZR_PRESETS, type Field, type Gate } from '../data';
 
 export type Page = 'workspace' | 'library' | 'methods';
 export type View = 'ppi' | 'map' | 'section' | 'compare' | 'accum';
@@ -6,6 +6,7 @@ export const VIEWS: View[] = ['ppi', 'map', 'section', 'compare', 'accum'];
 
 export type ViewState = {
   source: string;
+  sf: string;
   time: number;
   elevation: number;
   field: Field;
@@ -27,6 +28,7 @@ export type ViewState = {
 
 export const DEFAULTS: ViewState = {
   source: 'demo',
+  sf: '',
   time: 2,
   elevation: 0.5,
   field: 'reflectivity',
@@ -62,15 +64,20 @@ const num = (v: string | null, fallback: number, lo: number, hi: number) => {
 
 /** Reads shareable view state from the URL, clamping anything malformed back to safe defaults. */
 export function readState(params: URLSearchParams): ViewState {
-  const field = params.get('field') === 'rainfall' ? 'rainfall' : 'reflectivity';
+  const sf = params.get('sf') || '';
+  const zdr = isZdrName(sf);
+  const field = !zdr && params.get('field') === 'rainfall' ? 'rainfall' : 'reflectivity';
   const view = (VIEWS as string[]).includes(params.get('view') ?? '') ? (params.get('view') as View) : 'ppi';
   const preset = ZR_PRESETS.find((p) => p.id === params.get('zr')) ?? ZR_PRESETS[0];
   const elevation = num(params.get('el'), 0.5, 0, 90);
   const pinAz = params.get('az'),
     pinR = params.get('rg');
-  const min = num(params.get('min'), 0, -40, 499);
+  const defaultMin = zdr ? ZDR_SCALE.min : 0;
+  const defaultMax = zdr ? ZDR_SCALE.max : field === 'rainfall' ? 50 : 60;
+  const min = num(params.get('min'), defaultMin, -40, 499);
   return {
     source: params.get('src') || 'demo',
+    sf,
     // Upper bounds depend on the source; the dashboard clamps once the source is known.
     time: Math.round(num(params.get('t'), DEFAULTS.time, 0, 1000)),
     elevation,
@@ -79,11 +86,11 @@ export function readState(params: URLSearchParams): ViewState {
     view,
     rings: params.get('rings') !== '0',
     min,
-    max: num(params.get('max'), field === 'rainfall' ? 50 : 60, min + 1, 500),
+    max: num(params.get('max'), defaultMax, min + 0.5, 500),
     zr: preset.id,
     a: preset.id === 'custom' ? num(params.get('a'), 200, 1, 2000) : preset.a,
     b: preset.id === 'custom' ? num(params.get('b'), 1.6, 0.5, 3) : preset.b,
-    threshold: params.has('thr') ? num(params.get('thr'), 40, -20, 80) : null,
+    threshold: params.has('thr') ? num(params.get('thr'), zdr ? ZDR_SCALE.threshold : 40, -20, 80) : null,
     pin:
       pinAz !== null && pinR !== null ? { az: num(pinAz, 0, 0, 360), range: num(pinR, 10, 0, 2000) } : null,
     compareTime: Math.round(num(params.get('ct'), 0, 0, 1000)),
@@ -96,14 +103,17 @@ export function readState(params: URLSearchParams): ViewState {
 export function writeState(s: ViewState) {
   const p = new URLSearchParams();
   if (s.source !== 'demo') p.set('src', s.source);
+  if (s.sf && !(isDay(s.source) && s.sf === 'DBZ')) p.set('sf', s.sf);
   if (s.time !== DEFAULTS.time) p.set('t', String(s.time));
   if (s.elevation !== DEFAULTS.elevation) p.set('el', String(s.elevation));
   if (s.field !== DEFAULTS.field) p.set('field', s.field);
   if (s.range !== DEMO_RANGE_KM) p.set('range', String(Number(s.range.toFixed(2))));
   if (s.view !== DEFAULTS.view) p.set('view', s.view);
   if (!s.rings) p.set('rings', '0');
-  const defaultMax = s.field === 'rainfall' ? 50 : 60;
-  if (s.min !== 0) p.set('min', String(s.min));
+  const zdr = isZdrName(s.sf);
+  const defaultMin = zdr ? ZDR_SCALE.min : 0;
+  const defaultMax = zdr ? ZDR_SCALE.max : s.field === 'rainfall' ? 50 : 60;
+  if (s.min !== defaultMin) p.set('min', String(s.min));
   if (s.max !== defaultMax) p.set('max', String(s.max));
   if (s.zr !== 'mp') p.set('zr', s.zr);
   if (s.zr === 'custom') {

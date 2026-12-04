@@ -28,6 +28,10 @@ def write_fixture(path, packed=False):
         else: dims=('time','range')
         dbz=ds.createVariable('DBZH','i2',dims,fill_value=-9999)
         dbz.units='dBZ';dbz.scale_factor=.5;dbz.add_offset=-10;dbz[:]=values
+        zdr=ds.createVariable('ZDR','f4',dims,fill_value=-9999.0)
+        zdr.units='dB';zdr[:]=np.linspace(-2.5,5.0,32).reshape(values.shape)
+        snr=ds.createVariable('SNR','f4',dims,fill_value=-9999.0)
+        snr.units='dB';snr[:]=15.0
 
 
 class ScienceTests(unittest.TestCase):
@@ -49,15 +53,23 @@ class ScienceTests(unittest.TestCase):
     def test_coordinate_scaling_and_sweep(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'fixture.nc';write_fixture(path)
-            self.assertEqual(inspect_netcdf(path)['fields'][0]['name'],'DBZH')
+            fields={f['name']:f for f in inspect_netcdf(path)['fields']}
+            self.assertEqual(set(fields.keys()),{'DBZH','ZDR'})
+            self.assertEqual(fields['ZDR']['units'],'dB')
             scan=read_scan(path,'DBZH',1)
             self.assertAlmostEqual(scan['ranges'][0],.1);self.assertAlmostEqual(scan['elevation'],1.5)
             self.assertEqual(scan['values'][0],[16,17,18,19]);self.assertTrue(scan['timestamp'].startswith('2026-07-15T00:04:00'))
+            zdr_scan=read_scan(path,'ZDR',0)
+            self.assertEqual(zdr_scan['units'],'dB')
+            self.assertAlmostEqual(zdr_scan['values'][0][0],-2.5,places=4)
+            with self.assertRaisesRegex(ValueError,'differential reflectivity'):
+                read_scan(path,'SNR',0)
     def test_packed_ray_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'packed.nc';write_fixture(path,True)
-            self.assertEqual(len(inspect_netcdf(path)['fields']),1)
+            self.assertEqual(len(inspect_netcdf(path)['fields']),2)
             self.assertEqual(read_scan(path,'DBZH',1)['values'][0],[16,17,18,19])
+            self.assertEqual(read_scan(path,'ZDR',1)['units'],'dB')
     def test_rhi_is_not_misrepresented_as_ppi(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'rhi.nc';write_fixture(path)
@@ -85,6 +97,8 @@ class ScienceTests(unittest.TestCase):
                 self.assertEqual(r.status_code,200,r.text);file_id=r.json()['id']
                 result=client.get(f'/api/files/{file_id}/scan',params={'field':'DBZH','sweep':1})
                 self.assertEqual(result.status_code,200,result.text);self.assertFalse(result.json()['synthetic'])
+                zdr=client.get(f'/api/files/{file_id}/scan',params={'field':'ZDR','sweep':0})
+                self.assertEqual(zdr.status_code,200,zdr.text);self.assertEqual(zdr.json()['units'],'dB')
                 listed=client.get('/api/files').json()
                 self.assertEqual([f['id'] for f in listed],[file_id]);self.assertNotIn('_path',listed[0])
                 self.assertEqual(client.delete(f'/api/files/{file_id}').status_code,200)

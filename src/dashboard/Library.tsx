@@ -14,7 +14,6 @@ import {
 import { colorFor, download, formatDay, type ArchiveDaySummary } from '../data';
 import type { Uploaded } from './useBackend';
 
-
 export default function Library({
   archiveDays,
   onOpenDay,
@@ -134,7 +133,9 @@ export default function Library({
             Choose a single .nc file, a .zip file of a day, or a folder of .nc files. A .zip file or folder is
             loaded as full days.
           </p>
-          <span>{service ? 'Data service connected' : 'Data service not running: start it with npm run backend'}</span>
+          <span>
+            {service ? 'Data service connected' : 'Data service not running: start it with npm run backend'}
+          </span>
         </div>
         <div className="library-import-actions">
           <button type="button" className="btn btn-upload-blue" disabled={busy} onClick={onChoose}>
@@ -182,7 +183,7 @@ export default function Library({
                   <div>
                     <strong>{u.name}</strong>
                     <span>
-                      {(u.size / 1048576).toFixed(2)} MiB · {u.fields.length} reflectivity field
+                      {(u.size / 1048576).toFixed(2)} MiB · {u.fields.length} radar field
                       {u.fields.length === 1 ? '' : 's'} · {u.sweeps} sweep{u.sweeps === 1 ? '' : 's'}
                     </span>
                   </div>

@@ -303,21 +303,30 @@ export function TimeSeries({
 export function Histogram({
   bins,
   threshold,
+  units = 'dBZ',
+  min = 0,
+  max = 60,
+  label = 'Reflectivity distribution',
 }: {
   bins: { from: number; to: number; count: number }[];
   threshold: number | null;
+  units?: string;
+  min?: number;
+  max?: number;
+  label?: string;
 }) {
   const W = 320,
     H = 140,
     pad = { l: 8, r: 8, t: 10, b: 24 };
   const top = Math.max(1, ...bins.map((b) => b.count));
   const bw = (W - pad.l - pad.r) / bins.length;
+  const tickStep = bins.length > 14 ? 3 : 2;
   return (
     <svg
       className="mini-chart"
       viewBox={`0 0 ${W} ${H}`}
       role="img"
-      aria-label={`Reflectivity distribution: ${bins.map((b) => `${b.from} to ${b.to} dBZ ${b.count} gates`).join(', ')}`}
+      aria-label={`${label}: ${bins.map((b) => `${b.from} to ${b.to} ${units} ${b.count} gates`).join(', ')}`}
     >
       {bins.map((b, i) => {
         const hgt = (b.count / top) * (H - pad.t - pad.b);
@@ -330,14 +339,14 @@ export function Histogram({
               width={bw - 2}
               height={hgt}
               rx={1.5}
-              fill={colorFor(b.from + 0.01, 0, 60)}
+              fill={colorFor(b.from + 0.01, min, max)}
               opacity={faded ? 0.25 : 1}
             >
               <title>
-                {b.from}–{b.to} dBZ: {b.count.toLocaleString()} gates
+                {b.from}–{b.to} {units}: {b.count.toLocaleString()} gates
               </title>
             </rect>
-            {i % 2 === 0 && (
+            {i % tickStep === 0 && (
               <text x={pad.l + i * bw} y={H - 8}>
                 {b.from}
               </text>

@@ -103,6 +103,21 @@ def _sweeps(group):
     return 1
 
 
+def _field_kind(name, var):
+    units = str(getattr(var, 'units', '')).strip().lower()
+    if units in ('dbz', 'dbzh'):
+        return 'reflectivity', 'dBZ'
+    if units == 'db':
+        meta = ' '.join([
+            name,
+            str(getattr(var, 'standard_name', '')),
+            str(getattr(var, 'long_name', '')),
+        ]).lower()
+        if 'zdr' in meta or 'differential' in meta:
+            return 'zdr', 'dB'
+    return None
+
+
 def inspect_netcdf(path):
     with Dataset(path, 'r') as ds:
         fields, groups = [], []
@@ -114,7 +129,7 @@ def inspect_netcdf(path):
                 variables.append({'name': name, 'shape': list(var.shape), 'dimensions': list(var.dimensions),
                                   'dtype': str(var.dtype), 'attributes': {attr: _attribute(var.getncattr(attr)) for attr in var.ncattrs()}})
                 packed = var.ndim == 1 and _find(group, ['ray_start_index']) is not None and _find(group, ['ray_n_gates']) is not None and var.dimensions[0] == 'n_points'
-                if units.lower() in ('dbz', 'dbzh') and (var.ndim >= 2 or packed):
+                if _field_kind(name, var) is not None and (var.ndim >= 2 or packed):
                     fields.append({'name': full, 'units': units, 'sweeps': _sweeps(group)})
             groups.append({'path': prefix or '/', 'dimensions': {k: len(v) for k, v in group.dimensions.items()}, 'variables': variables})
         return {'fields': fields, 'sweeps': max((f['sweeps'] for f in fields), default=1),
@@ -152,10 +167,12 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
                 raise ValueError('The selected field group does not exist.')
             group = group.groups[name]
         if parts[-1] not in group.variables:
-            raise ValueError('Select a reflectivity field reported by file inspection.')
+            raise ValueError('Select a radar field reported by file inspection.')
         var = group.variables[parts[-1]]
-        if str(getattr(var, 'units', '')).strip().lower() not in ('dbz', 'dbzh'):
-            raise ValueError('Only verified logarithmic reflectivity in dBZ is supported.')
+        kind_info = _field_kind(parts[-1], var)
+        if kind_info is None:
+            raise ValueError('Only reflectivity (dBZ) and differential reflectivity (ZDR, dB) fields are supported.')
+        field_kind, field_units = kind_info
         az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
         range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
         if az_var is None or range_var is None:
@@ -237,7 +254,11 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         ray_step = max(1, math.ceil(len(az) / max_rays)); gate_step = max(1, math.ceil(len(ranges) / max_gates))
         data = data[::ray_step, ::gate_step]; az = az[::ray_step] % 360; ranges = ranges[::gate_step]
         order = np.argsort(az); az = az[order]; data = data[order]
-        values = np.ma.filled(data, np.nan); values[(values < -80) | (values > 100)] = np.nan
+        values = np.ma.filled(data, np.nan)
+        if field_kind == 'zdr':
+            values[(values < -20) | (values > 20)] = np.nan
+        else:
+            values[(values < -80) | (values > 100)] = np.nan
         lat = _scalar(group, ['latitude', 'lat', 'radar_latitude'], _scalar(ds, ['latitude', 'lat', 'radar_latitude']))
         lon = _scalar(group, ['longitude', 'lon', 'radar_longitude'], _scalar(ds, ['longitude', 'lon', 'radar_longitude']))
         elevation_var = _find(group, ['elevation', 'fixed_angle', 'radialElev'])
@@ -263,6 +284,6 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         return {'timestamp': timestamp, 'synthetic': False, 'latitude': lat, 'longitude': lon,
                 'elevation': elevation, 'azimuths': az.tolist(), 'ranges': ranges.tolist(),
                 'values': [[float(v) if math.isfinite(v) else None for v in row] for row in values],
-                'field': field, 'units': 'dBZ', 'sweep': sweep,
+                'field': field, 'units': field_units, 'sweep': sweep,
                 'source': 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction',
                 'processing': {'version': VERSION, 'ray_stride': ray_step, 'gate_stride': gate_step, 'display_subsampled': ray_step > 1 or gate_step > 1}}

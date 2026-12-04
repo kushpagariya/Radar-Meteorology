@@ -8,6 +8,7 @@ type ExportContext = {
   displayed: Scan;
   sweeps: Scan[];
   transform: (v: number) => number;
+  isZdr: boolean;
   units: string;
   scale: { min: number; max: number };
   canvas: HTMLCanvasElement | null;
@@ -22,7 +23,7 @@ const VIEW_NAMES = {
 };
 
 function provenance(ctx: ExportContext) {
-  const { state, scan, displayed, units, scale } = ctx;
+  const { state, scan, displayed, isZdr, units, scale } = ctx;
   return {
     source: {
       name: scan.name,
@@ -35,11 +36,18 @@ function provenance(ctx: ExportContext) {
       description: scan.source,
     },
     view: VIEW_NAMES[state.view],
-    displayed_field: displayed === ctx.scan ? state.field : displayed.field,
+    source_field: scan.field,
+    displayed_field:
+      displayed === ctx.scan ? (isZdr ? 'differential_reflectivity' : state.field) : displayed.field,
     units,
-    display: { ...scale, range_km: state.range, threshold_dbz: state.threshold },
+    display: {
+      ...scale,
+      range_km: state.range,
+      threshold: state.threshold,
+      threshold_units: isZdr ? 'dB' : 'dBZ',
+    },
     rainfall_relation:
-      state.field === 'rainfall' || state.view === 'accum'
+      (!isZdr && state.field === 'rainfall') || state.view === 'accum'
         ? { method: 'Z = a R^b', preset: state.zr, a: state.a, b: state.b }
         : null,
     pinned_gate: state.pin,
@@ -94,7 +102,7 @@ export function exportCsv(ctx: ExportContext) {
     }
   } else {
     rows.push('timestamp,sweep,elevation_deg,azimuth_deg,range_km,value,units,synthetic,zr_a,zr_b');
-    const rain = state.field === 'rainfall' || state.view === 'accum';
+    const rain = (!ctx.isZdr && state.field === 'rainfall') || state.view === 'accum';
     displayed.azimuths.forEach((az, ai) =>
       displayed.ranges.forEach((r, ri) => {
         if (r > state.range) return;
@@ -145,7 +153,7 @@ export function exportPng(ctx: ExportContext) {
   );
   ctx2.drawImage(source, 0, 65 * k);
   const y = source.height + 85 * k;
-  const palette = units === 'ΔdBZ' ? DIVERGING : PALETTE;
+  const palette = units === 'ΔdBZ' || units === 'ΔdB' ? DIVERGING : PALETTE;
   const bw = (output.width - 40 * k) / palette.length;
   palette.forEach((c, i) => {
     ctx2.fillStyle = c;
@@ -153,7 +161,10 @@ export function exportPng(ctx: ExportContext) {
   });
   ctx2.fillStyle = '#496b3b';
   ctx2.font = `${11 * k}px "DM Sans", sans-serif`;
-  const zr = state.field === 'rainfall' || state.view === 'accum' ? `Z = ${state.a} R^${state.b} · ` : '';
+  const zr =
+    (!ctx.isZdr && state.field === 'rainfall') || state.view === 'accum'
+      ? `Z = ${state.a} R^${state.b} · `
+      : '';
   ctx2.fillText(`${scale.min} — ${scale.max} ${units} · ${zr}Source: ${scan.name}`, 20 * k, y + 28 * k);
   ctx2.fillText(`Display product · no gauge validation · ${VERSION}`, 20 * k, y + 47 * k);
   output.toBlob((blob) => {

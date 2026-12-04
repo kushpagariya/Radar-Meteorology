@@ -30,6 +30,7 @@ const TABS: { id: View; label: string; icon: typeof Radar }[] = [
 /** Shared empty list: a fresh [] per render would re-trigger effects that report sweeps upward. */
 const NO_SCANS: Scan[] = [];
 export const DIFF_SCALE = { min: -20, max: 20 };
+export const ZDR_DIFF_SCALE = { min: -4, max: 4 };
 export const ACCUM_WINDOWS = [1, 3, 6, 24];
 
 /** Accumulation colour scale: 12 equal steps up to a round maximum that fits the data. */
@@ -183,6 +184,8 @@ type Props = {
   upload: Uploaded | undefined;
   catalog: ArchiveCatalog | null;
   sourceField: string;
+  isZdr: boolean;
+  sweepIndex: number;
   busy: boolean;
   service: boolean;
   transform: (v: number) => number;
@@ -207,6 +210,8 @@ export default function PlotPanel(props: Props) {
     scan,
     upload,
     catalog,
+    isZdr,
+    sweepIndex,
     busy,
     service,
     transform,
@@ -255,12 +260,23 @@ export default function PlotPanel(props: Props) {
   const compareTime = day ? Math.min(state.compareTime, catalog!.volumes.length - 1) : state.compareTime;
   const products = useLoader<[Scan, Scan]>(
     state.view === 'compare' && !!day,
-    `${day}|${compareTime}|${state.time}`,
+    `${day}|${compareTime}|${state.time}|${isZdr ? field : 'DBZ_PRODUCT'}|${isZdr ? sweepIndex : 0}`,
     (signal) =>
-      Promise.all([
-        fetchJson<Scan>(`/api/archive/${day}/volumes/${compareTime}/product`, signal),
-        fetchJson<Scan>(`/api/archive/${day}/volumes/${state.time}/product`, signal),
-      ]),
+      isZdr
+        ? Promise.all([
+            fetchJson<Scan>(
+              `/api/archive/${day}/volumes/${compareTime}/sweep?field=${field}&sweep=${sweepIndex}`,
+              signal,
+            ),
+            fetchJson<Scan>(
+              `/api/archive/${day}/volumes/${state.time}/sweep?field=${field}&sweep=${sweepIndex}`,
+              signal,
+            ),
+          ])
+        : Promise.all([
+            fetchJson<Scan>(`/api/archive/${day}/volumes/${compareTime}/product`, signal),
+            fetchJson<Scan>(`/api/archive/${day}/volumes/${state.time}/product`, signal),
+          ]),
   );
   const pair: [Scan, Scan] | null =
     demo && state.view === 'compare'
@@ -310,7 +326,11 @@ export default function PlotPanel(props: Props) {
   useEffect(() => onDisplayed(displayed), [displayed, onDisplayed]);
 
   const sectionAz = state.pin?.az ?? 270;
-  const fieldLabel = state.field === 'reflectivity' ? 'Reflectivity' : 'Rainfall rate';
+  const fieldLabel = isZdr
+    ? 'Differential reflectivity'
+    : state.field === 'reflectivity'
+      ? 'Reflectivity'
+      : 'Rainfall rate';
   const timeLabel = (i: number) => (day ? `${utcClock(catalog!.volumes[i].start)} UTC` : `${TIMES[i]} UTC`);
 
   function onTabKey(e: React.KeyboardEvent, i: number) {
@@ -361,7 +381,7 @@ export default function PlotPanel(props: Props) {
         <p>
           {state.view === 'accum'
             ? 'Summing rates across the scan sequence.'
-            : 'Decoding reflectivity from the source volume.'}
+            : 'Decoding radar sweep from the source volume.'}
         </p>
       </div>
     );
@@ -441,23 +461,45 @@ export default function PlotPanel(props: Props) {
       </div>
     );
   } else if (state.view === 'compare' && pair) {
-    const productNote = day ? ' · lowest-sweep product' : '';
-    if (state.compareMode === 'diff' && diff) {
-      legend = { label: 'Change', units: 'ΔdBZ', ...DIFF_SCALE, palette: DIVERGING };
-      body = (
-        <Plot
-          scan={diff}
-          units="ΔdBZ"
-          palette={DIVERGING}
-          {...DIFF_SCALE}
-          range={state.range}
-          rings={state.rings}
-          pin={state.pin}
-          onPin={(pin) => set({ pin })}
-          label={`Change ${timeLabel(compareTime)} → ${timeLabel(state.time)}${productNote}`}
-          canvasRef={canvasRef}
-        />
-      );
+    const productNote = day
+      ? isZdr
+        ? ` · ${scan?.elevation.toFixed(1) ?? '0.5'}° ZDR sweep`
+        : ' · lowest-sweep product'
+      : '';
+    if (state.compareMode === 'diff') {
+      if (diff) {
+        const diffScale = isZdr ? ZDR_DIFF_SCALE : DIFF_SCALE;
+        const diffUnits = isZdr ? 'ΔdB' : 'ΔdBZ';
+        legend = { label: 'Change', units: diffUnits, ...diffScale, palette: DIVERGING };
+        body = (
+          <Plot
+            scan={diff}
+            units={diffUnits}
+            palette={DIVERGING}
+            {...diffScale}
+            range={state.range}
+            rings={state.rings}
+            pin={state.pin}
+            onPin={(pin) => set({ pin })}
+            label={`Change ${timeLabel(compareTime)} → ${timeLabel(state.time)}${productNote}`}
+            canvasRef={canvasRef}
+          />
+        );
+      } else {
+        body = (
+          <div className="plot-empty">
+            <GitCompare size={30} />
+            <h3>Gate-by-gate difference needs matching rays</h3>
+            <p>
+              Raw ZDR sweeps have slightly different ray azimuths between scans. Use Side by side to compare
+              ZDR across times, or switch to DBZ for co-registered difference.
+            </p>
+            <button className="btn btn-outline" onClick={() => set({ compareMode: 'side' })}>
+              Side by side
+            </button>
+          </div>
+        );
+      }
     } else {
       body = (
         <div className="compare-grid">
@@ -504,7 +546,13 @@ export default function PlotPanel(props: Props) {
             Difference
           </button>
         </div>
-        {day && <p>Both scans use the co-registered lowest-sweep product (1° × 600 m, RHOHV-screened).</p>}
+        {day && (
+          <p>
+            {isZdr
+              ? `Both scans show ${scan?.elevation.toFixed(1) ?? '0.5'}° ZDR sweeps.`
+              : 'Both scans use the co-registered lowest-sweep product (1° × 600 m, RHOHV-screened).'}
+          </p>
+        )}
       </div>
     );
   } else if (state.view === 'accum' && accum.value) {
@@ -637,7 +685,7 @@ export default function PlotPanel(props: Props) {
       </div>
       <Colorbar {...legend} />
       {footnote}
-      {state.field === 'rainfall' && state.view !== 'accum' && (
+      {!isZdr && state.field === 'rainfall' && state.view !== 'accum' && (
         <div className="rainfall-method">
           <strong>Estimated from this scan.</strong> Z = {state.a} R<sup>{state.b}</sup>. Units: mm/hr. No
           attenuation correction or surface validation.{' '}

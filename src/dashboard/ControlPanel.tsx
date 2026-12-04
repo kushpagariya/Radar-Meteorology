@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
-  DBZ_FIELDS,
   DEMO_ELEVATIONS,
   formatDistance,
+  SOURCE_FIELDS,
   TIMES,
+  ZDR_SCALE,
   ZR_PRESETS,
   type ArchiveCatalog,
   type Field,
@@ -22,6 +23,7 @@ type Props = {
   catalog: ArchiveCatalog | null;
   sourceField: string;
   setSourceField: (v: string) => void;
+  isZdr: boolean;
   sweep: number;
   setSweep: (v: number) => void;
   activeRange: number;
@@ -36,6 +38,7 @@ export default function ControlPanel({
   catalog,
   sourceField,
   setSourceField,
+  isZdr,
   sweep,
   setSweep,
   activeRange,
@@ -44,8 +47,9 @@ export default function ControlPanel({
   const demo = state.source === 'demo';
   const day = isDay(state.source) ? catalog : null;
   const preset = ZR_PRESETS.find((p) => p.id === state.zr) ?? ZR_PRESETS[0];
-  const showsRain = state.field === 'rainfall' || state.view === 'accum';
+  const showsRain = (!isZdr && state.field === 'rainfall') || state.view === 'accum';
   const fixedScale = state.view === 'accum' || (state.view === 'compare' && state.compareMode === 'diff');
+  const minGap = isZdr ? 0.5 : 1;
   const tz = useTimeZone();
   const [resetDone, setResetDone] = useState(false);
   const resetTimer = useRef<number | undefined>(undefined);
@@ -67,13 +71,13 @@ export default function ControlPanel({
       </div>
       {day && (
         <label>
-          Reflectivity field
+          Radar field
           <select value={sourceField || 'DBZ'} onChange={(e) => setSourceField(e.target.value)}>
             {day.fields
-              .filter((f) => f in DBZ_FIELDS)
+              .filter((f) => f in SOURCE_FIELDS)
               .map((f) => (
                 <option key={f} value={f}>
-                  {DBZ_FIELDS[f]}
+                  {SOURCE_FIELDS[f]}
                 </option>
               ))}
           </select>
@@ -82,7 +86,7 @@ export default function ControlPanel({
       {!demo && !day && (
         <>
           <label>
-            Source reflectivity
+            Source field
             <select value={sourceField} onChange={(e) => setSourceField(e.target.value)}>
               {upload?.fields.map((f) => (
                 <option key={f.name} value={f.name}>
@@ -105,16 +109,25 @@ export default function ControlPanel({
       )}
       <label>
         Radar moment
-        <select
-          value={state.field}
-          onChange={(e) => {
-            const field = e.target.value as Field;
-            set({ field, min: 0, max: field === 'rainfall' ? 50 : 60 });
-          }}
-        >
-          <option value="reflectivity">Reflectivity · dBZ</option>
-          <option value="rainfall">Rainfall rate · mm/hr</option>
-        </select>
+        {isZdr ? (
+          <>
+            <select value="zdr" disabled>
+              <option value="zdr">Differential reflectivity · dB</option>
+            </select>
+            <span className="field-note">Drop shape (H/V ratio) · &gt; 0 dB = oblate rain</span>
+          </>
+        ) : (
+          <select
+            value={state.field}
+            onChange={(e) => {
+              const field = e.target.value as Field;
+              set({ field, min: 0, max: field === 'rainfall' ? 50 : 60 });
+            }}
+          >
+            <option value="reflectivity">Reflectivity · dBZ</option>
+            <option value="rainfall">Rainfall rate · mm/hr</option>
+          </select>
+        )}
       </label>
       <div className="scan-time-block">
         <div className="scan-time-head">
@@ -260,8 +273,12 @@ export default function ControlPanel({
               type="number"
               value={state.min}
               min={-40}
-              max={state.max - 1}
-              onChange={(e) => set({ min: Math.min(Number(e.target.value), state.max - 1) })}
+              max={state.max - minGap}
+              step={isZdr ? 0.5 : 1}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) set({ min: Math.min(v, state.max - minGap) });
+              }}
             />
           </label>
           <label>
@@ -269,9 +286,13 @@ export default function ControlPanel({
             <input
               type="number"
               value={state.max}
-              min={state.min + 1}
-              max={state.field === 'rainfall' ? 500 : 100}
-              onChange={(e) => set({ max: Math.max(Number(e.target.value), state.min + 1) })}
+              min={state.min + minGap}
+              max={isZdr ? 20 : state.field === 'rainfall' ? 500 : 100}
+              step={isZdr ? 0.5 : 1}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) set({ max: Math.max(v, state.min + minGap) });
+              }}
             />
           </label>
         </div>
@@ -285,22 +306,25 @@ export default function ControlPanel({
           <input
             type="checkbox"
             checked={state.threshold !== null}
-            onChange={(e) => set({ threshold: e.target.checked ? 40 : null })}
+            onChange={(e) => set({ threshold: e.target.checked ? (isZdr ? ZDR_SCALE.threshold : 40) : null })}
           />
           <span>Highlight ≥</span>
         </label>
         <label className="inline-number">
-          <span className="visually-hidden">Highlight threshold in dBZ</span>
+          <span className="visually-hidden">Highlight threshold in {isZdr ? 'dB' : 'dBZ'}</span>
           <input
             type="number"
-            value={state.threshold ?? 40}
+            value={state.threshold ?? (isZdr ? ZDR_SCALE.threshold : 40)}
             disabled={state.threshold === null}
-            min={-20}
-            max={80}
-            step={5}
-            onChange={(e) => set({ threshold: Number(e.target.value) })}
+            min={isZdr ? -10 : -20}
+            max={isZdr ? 15 : 80}
+            step={isZdr ? 0.5 : 5}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v)) set({ threshold: v });
+            }}
           />
-          <span className="control-unit">dBZ</span>
+          <span className="control-unit">{isZdr ? 'dB' : 'dBZ'}</span>
         </label>
       </div>
       <button type="button" className="btn btn-outline reset-controls" onClick={handleReset}>

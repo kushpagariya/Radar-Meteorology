@@ -127,7 +127,7 @@ def get_scan(file_id: str, field: str, sweep: int = 0):
         if not record:
             raise HTTPException(404, 'File not found in this local session. Import it again.')
         if field not in [f['name'] for f in record['fields']]:
-            raise HTTPException(422, 'Choose a dBZ reflectivity field reported by inspection.')
+            raise HTTPException(422, 'Choose a supported radar field reported by inspection.')
         try:
             result = read_scan(record['_path'], field, sweep)
         except ValueError as exc:
