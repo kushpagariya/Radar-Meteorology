@@ -16,6 +16,20 @@ export type Scan = {
   source: string;
   sweep: number;
   nyquist_velocity?: number;
+  peak_heights?: (number | null)[][];
+  peak_elevations?: (number | null)[][];
+  maxz?: {
+    source_field: string;
+    sweeps_used: number;
+    min_elevation_deg: number;
+    max_elevation_deg: number;
+    max_height_km: number;
+    storm_max_dbz: number | null;
+    storm_peak_height_km: number | null;
+    echo_top_18_km: number | null;
+    echo_top_35_km: number | null;
+    height_profile: { height_km: number; max_dbz: number | null }[];
+  };
 };
 export type Gate = { az: number; range: number };
 
@@ -159,6 +173,67 @@ export function demoScan(time: number, elevation: number) {
     demoCache.set(key, scan);
   }
   return scan;
+}
+
+const demoMaxZCache = new Map<number, Scan>();
+export function demoMaxZ(time: number): Scan {
+  const cached = demoMaxZCache.get(time);
+  if (cached) return cached;
+  const sweeps = DEMO_ELEVATIONS.map((el) => demoScan(time, el));
+  const base = sweeps[0];
+  const values: (number | null)[][] = base.azimuths.map(() => base.ranges.map(() => null));
+  const peak_heights: (number | null)[][] = base.azimuths.map(() => base.ranges.map(() => null));
+  const peak_elevations: (number | null)[][] = base.azimuths.map(() => base.ranges.map(() => null));
+  const dr = base.ranges[1] - base.ranges[0];
+  let stormMax = -Infinity,
+    stormPeakH: number | null = null,
+    echoTop18 = -Infinity,
+    echoTop35 = -Infinity;
+  for (const s of sweeps) {
+    const cosEl = Math.cos((s.elevation * Math.PI) / 180);
+    s.azimuths.forEach((_, ai) =>
+      s.ranges.forEach((r, ri) => {
+        const v = s.values[ai]?.[ri];
+        if (v === null || v === undefined) return;
+        const h = beamHeight(r, s.elevation);
+        const gi = Math.min(base.ranges.length - 1, Math.max(0, Math.round((r * cosEl) / dr - 1)));
+        const cur = values[ai][gi];
+        if (cur === null || v > cur) {
+          values[ai][gi] = v;
+          peak_heights[ai][gi] = Math.round(h * 100) / 100;
+          peak_elevations[ai][gi] = s.elevation;
+        }
+        if (v > stormMax) {
+          stormMax = v;
+          stormPeakH = Math.round(h * 100) / 100;
+        }
+        if (v >= 18) echoTop18 = Math.max(echoTop18, h);
+        if (v >= 35) echoTop35 = Math.max(echoTop35, h);
+      }),
+    );
+  }
+  const res: Scan = {
+    ...base,
+    id: `demo-maxz-${time}`,
+    values,
+    peak_heights,
+    peak_elevations,
+    field: 'max_z',
+    maxz: {
+      source_field: 'DBZ',
+      sweeps_used: sweeps.length,
+      min_elevation_deg: DEMO_ELEVATIONS[0],
+      max_elevation_deg: DEMO_ELEVATIONS[DEMO_ELEVATIONS.length - 1],
+      max_height_km: 20,
+      storm_max_dbz: Number.isFinite(stormMax) ? stormMax : null,
+      storm_peak_height_km: stormPeakH,
+      echo_top_18_km: Number.isFinite(echoTop18) ? Math.round(echoTop18 * 100) / 100 : null,
+      echo_top_35_km: Number.isFinite(echoTop35) ? Math.round(echoTop35 * 100) / 100 : null,
+      height_profile: [],
+    },
+  };
+  demoMaxZCache.set(time, res);
+  return res;
 }
 
 export function download(name: string, data: string | Blob, type = 'application/json') {

@@ -28,6 +28,7 @@ const VIEW_NAMES = {
   ppi: 'PPI',
   map: 'Regional map',
   section: 'Cross-section',
+  maxz: 'Max Z',
   compare: 'Comparison',
   accum: 'Accumulation',
 };
@@ -72,6 +73,7 @@ function provenance(ctx: ExportContext) {
     pinned_gate: state.pin,
     comparison:
       state.view === 'compare' ? { reference_time_index: state.compareTime, mode: state.compareMode } : null,
+    maxz: displayed.maxz ?? undefined,
     link: window.location.href,
     software: VERSION,
     exported_at: new Date().toISOString(),
@@ -87,6 +89,8 @@ export function exportJson(ctx: ExportContext) {
         azimuths: ctx.displayed.azimuths,
         ranges: ctx.displayed.ranges,
         values: ctx.displayed.values,
+        ...(ctx.displayed.peak_heights ? { peak_heights: ctx.displayed.peak_heights } : {}),
+        ...(ctx.displayed.peak_elevations ? { peak_elevations: ctx.displayed.peak_elevations } : {}),
       },
       null,
       2,
@@ -120,7 +124,12 @@ export function exportCsv(ctx: ExportContext) {
       });
     }
   } else {
-    rows.push('timestamp,sweep,elevation_deg,azimuth_deg,range_km,value,units,synthetic,zr_a,zr_b');
+    const hasPeaks = !!displayed.peak_heights;
+    rows.push(
+      hasPeaks
+        ? 'timestamp,sweep,elevation_deg,azimuth_deg,range_km,value,units,peak_height_km,peak_elevation_deg,synthetic,zr_a,zr_b'
+        : 'timestamp,sweep,elevation_deg,azimuth_deg,range_km,value,units,synthetic,zr_a,zr_b',
+    );
     const rain = (ctx.kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum';
     displayed.azimuths.forEach((az, ai) =>
       displayed.ranges.forEach((r, ri) => {
@@ -135,6 +144,9 @@ export function exportCsv(ctx: ExportContext) {
             r,
             v == null ? '' : tf(v),
             units,
+            ...(hasPeaks
+              ? [displayed.peak_heights?.[ai]?.[ri] ?? '', displayed.peak_elevations?.[ai]?.[ri] ?? '']
+              : []),
             displayed.synthetic,
             rain ? state.a : '',
             rain ? state.b : '',

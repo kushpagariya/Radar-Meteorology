@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from .archive import Archive
 from .pipeline import DEFAULT_OUT, ingest
-from .science import VERSION, inspect_netcdf, integrate, rainfall, read_scan
+from .science import VERSION, compute_max_z, inspect_netcdf, integrate, rainfall, read_scan
 
 MAX_FILE = 64 * 1024 * 1024
 MAX_SESSION = 384 * 1024 * 1024
@@ -135,6 +135,23 @@ def get_scan(file_id: str, field: str, sweep: int = 0):
         except Exception:
             raise HTTPException(422, 'This scan layout needs another radar-format adapter. Metadata inspection remains available.')
     return {**result, 'id': file_id, 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}
+
+
+@app.get('/api/files/{file_id}/maxz')
+def get_max_z(file_id: str, field: str):
+    with netcdf_lock:
+        record = records.get(file_id)
+        if not record:
+            raise HTTPException(404, 'File not found in this local session. Import it again.')
+        if field not in [f['name'] for f in record['fields']]:
+            raise HTTPException(422, 'Choose a supported radar field reported by inspection.')
+        try:
+            result = compute_max_z(record['_path'], field)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        except Exception:
+            raise HTTPException(422, 'Max Z requires a supported multi-sweep or polar reflectivity layout.')
+    return {**result, 'id': f'{file_id}-maxz', 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}
 
 
 @app.delete('/api/files/{file_id}')
@@ -263,6 +280,12 @@ def archive_day(date: str):
 def archive_sweep(date: str, index: int, field: str = 'DBZ', sweep: int = Query(0, ge=0, le=31)):
     with netcdf_lock:
         return _archive_call(archive.sweep, date, index, field, sweep)
+
+
+@app.get('/api/archive/{date}/volumes/{index}/maxz')
+def archive_max_z(date: str, index: int, field: str = 'DBZ'):
+    with netcdf_lock:
+        return _archive_call(archive.max_z, date, index, field)
 
 
 @app.get('/api/archive/{date}/volumes/{index}/product')

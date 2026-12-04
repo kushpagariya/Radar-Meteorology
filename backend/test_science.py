@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from netCDF4 import Dataset
 import numpy as np
 from .app import app
-from .science import inspect_netcdf, integrate, rainfall, read_scan
+from .science import compute_max_z, inspect_netcdf, integrate, rainfall, read_scan
 
 
 def write_fixture(path, packed=False):
@@ -144,11 +144,42 @@ class ScienceTests(unittest.TestCase):
                 self.assertEqual(kdp.status_code,200,kdp.text);self.assertEqual(kdp.json()['units'],'°/km')
                 vel=client.get(f'/api/files/{file_id}/scan',params={'field':'VEL','sweep':0})
                 self.assertEqual(vel.status_code,200,vel.text);self.assertEqual(vel.json()['units'],'m/s')
+                maxz=client.get(f'/api/files/{file_id}/maxz',params={'field':'DBZH'})
+                self.assertEqual(maxz.status_code,200,maxz.text)
+                self.assertEqual(maxz.json()['field'],'max_z')
+                self.assertEqual(maxz.json()['maxz']['sweeps_used'],2)
+                self.assertEqual(client.get(f'/api/files/{file_id}/maxz',params={'field':'ZDR'}).status_code,422)
                 listed=client.get('/api/files').json()
                 self.assertEqual([f['id'] for f in listed],[file_id]);self.assertNotIn('_path',listed[0])
                 self.assertEqual(client.delete(f'/api/files/{file_id}').status_code,200)
                 self.assertEqual(client.get(f'/api/files/{file_id}/scan',params={'field':'DBZH'}).status_code,404)
                 self.assertEqual(client.get('/api/files').json(),[])
+    def test_max_z_column_projection_and_heights(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'maxz.nc'
+            with Dataset(path,'w') as ds:
+                ds.createDimension('time',8);ds.createDimension('range',4);ds.createDimension('sweep',2);ds.createDimension('n_points',32)
+                az=ds.createVariable('azimuth','f4',('time',));az.units='degrees';az[:]=[0,90,180,270]*2
+                rng=ds.createVariable('range','f4',('range',));rng.units='kilometers';rng[:]=[10,20,30,40]
+                ds.createVariable('elevation','f4',('time',))[:]=[0.5]*4+[30.0]*4
+                ds.createVariable('sweep_start_ray_index','i4',('sweep',))[:]=[0,4]
+                ds.createVariable('sweep_end_ray_index','i4',('sweep',))[:]=[3,7]
+                ds.createVariable('ray_start_index','i4',('time',))[:]=np.arange(8)*4
+                ds.createVariable('ray_n_gates','i4',('time',))[:]=4
+                dbz=ds.createVariable('DBZ','f4',('n_points',),fill_value=-9999.0);dbz.units='dBZ'
+                vals=np.full((8,4),15.0,dtype='f4')
+                # Sweep 1 at 30 deg, slant 20 km -> ground range 17.32 km, height ~10 km, reflectivity 48 dBZ
+                vals[4,1]=48.0
+                dbz[:]=vals.ravel()
+            res=compute_max_z(path,'DBZ',max_rays=36,max_gates=40)
+            self.assertEqual(res['maxz']['sweeps_used'],2)
+            self.assertAlmostEqual(res['maxz']['storm_max_dbz'],48.0,places=1)
+            self.assertGreater(res['maxz']['storm_peak_height_km'],9.0)
+            self.assertGreater(res['maxz']['echo_top_35_km'],9.0)
+            # Check the 48 dBZ peak landed near ground range 17.3 km (NOT slant 20 km) along az=0
+            ri_17=min(range(len(res['ranges'])),key=lambda i:abs(res['ranges'][i]-17.32))
+            self.assertAlmostEqual(res['values'][0][ri_17],48.0,places=1)
+            self.assertAlmostEqual(res['peak_elevations'][0][ri_17],30.0,places=1)
     def test_fake_netcdf_rejected(self):
         with TestClient(app) as client:
             self.assertEqual(client.post('/api/files',files={'file':('fake.nc',b'not netcdf')}).status_code,415)

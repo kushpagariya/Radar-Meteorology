@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CloudRain, GitCompare, LoaderCircle, Map, Play, Radar, Rows3, Square } from 'lucide-react';
+import { CloudRain, GitCompare, Layers, LoaderCircle, Map, Play, Radar, Rows3, Square } from 'lucide-react';
 import Plot from '../Plot';
 import RegionalMap from '../RegionalMap';
 import { CrossSection } from '../charts';
 import {
   accumulate,
   DEMO_ELEVATIONS,
+  demoMaxZ,
   demoScan,
   differenceScan,
   DIVERGING,
@@ -26,6 +27,7 @@ const TABS: { id: View; label: string; icon: typeof Radar }[] = [
   { id: 'ppi', label: 'PPI', icon: Radar },
   { id: 'map', label: 'Regional map', icon: Map },
   { id: 'section', label: 'Cross-section', icon: Rows3 },
+  { id: 'maxz', label: 'Max Z', icon: Layers },
   { id: 'compare', label: 'Compare', icon: GitCompare },
   { id: 'accum', label: 'Accumulation', icon: CloudRain },
 ];
@@ -197,6 +199,7 @@ type Props = {
   playing: boolean;
   setPlaying: (v: boolean) => void;
   onUseDemo: () => void;
+  onSelectDbz: () => void;
   onMethods: () => void;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   /** Reports the scan actually on screen when it differs from the source scan (difference, accumulation). */
@@ -322,12 +325,30 @@ export default function PlotPanel(props: Props) {
         : demoAccumulation(state.elevation, state.a, state.b, service, signal),
   );
 
+  // --- Max Z composite -------------------------------------------------------------------------------
+  const maxZLoader = useLoader<Scan>(
+    !demo && state.view === 'maxz' && kind === 'dbz' && (!!day || (!!upload && !!props.sourceField)),
+    day ? `maxz|${day}|${state.time}|${field}` : `maxz|up|${upload?.id}|${props.sourceField}`,
+    (signal) =>
+      fetchJson<Scan>(
+        day
+          ? `/api/archive/${day}/volumes/${state.time}/maxz?field=${field}`
+          : `/api/files/${upload!.id}/maxz?field=${encodeURIComponent(props.sourceField)}`,
+        signal,
+      ),
+  );
+  const maxzScan = demo ? (state.view === 'maxz' ? demoMaxZ(state.time) : null) : maxZLoader.value;
+
   const displayed =
     state.view === 'accum'
       ? (accum.value?.scan ?? null)
-      : state.view === 'compare' && state.compareMode === 'diff'
-        ? diff
-        : null;
+      : state.view === 'maxz'
+        ? kind === 'dbz'
+          ? maxzScan
+          : null
+        : state.view === 'compare' && state.compareMode === 'diff'
+          ? diff
+          : null;
   useEffect(() => onDisplayed(displayed), [displayed, onDisplayed]);
 
   const sectionAz = state.pin?.az ?? 270;
@@ -359,21 +380,25 @@ export default function PlotPanel(props: Props) {
   const loading =
     busy ||
     (state.view === 'section' && remoteSweeps.loading && !remoteSweeps.value) ||
+    (state.view === 'maxz' && kind === 'dbz' && maxZLoader.loading && !maxZLoader.value) ||
     (state.view === 'accum' && accum.loading && !accum.value) ||
     (state.view === 'compare' && products.loading && !products.value);
   const viewBusy =
     (state.view === 'section' && remoteSweeps.loading) ||
+    (state.view === 'maxz' && kind === 'dbz' && maxZLoader.loading) ||
     (state.view === 'accum' && accum.loading) ||
     (state.view === 'compare' && products.loading);
   useEffect(() => onBusy(viewBusy), [viewBusy, onBusy]);
   const error =
     state.view === 'section'
       ? remoteSweeps.error
-      : state.view === 'accum'
-        ? accum.error
-        : state.view === 'compare'
-          ? products.error
-          : '';
+      : state.view === 'maxz' && kind === 'dbz'
+        ? maxZLoader.error
+        : state.view === 'accum'
+          ? accum.error
+          : state.view === 'compare'
+            ? products.error
+            : '';
 
   let body: React.ReactNode;
   let legend = { label: fieldLabel, units, min: state.min, max: state.max, palette };
@@ -388,12 +413,16 @@ export default function PlotPanel(props: Props) {
             ? 'Integrating rainfall'
             : state.view === 'section'
               ? 'Reading every sweep in this volume'
-              : 'Reading the selected sweep'}
+              : state.view === 'maxz'
+                ? 'Computing column-maximum reflectivity'
+                : 'Reading the selected sweep'}
         </h3>
         <p>
           {state.view === 'accum'
             ? 'Summing rates across the scan sequence.'
-            : 'Decoding radar sweep from the source volume.'}
+            : state.view === 'maxz'
+              ? 'Projecting all PPI sweeps onto a common ground-range grid.'
+              : 'Decoding radar sweep from the source volume.'}
         </p>
       </div>
     );
@@ -473,6 +502,63 @@ export default function PlotPanel(props: Props) {
         </p>
       </div>
     );
+  } else if (state.view === 'maxz') {
+    if (kind !== 'dbz') {
+      body = (
+        <div className="plot-empty">
+          <Layers size={30} />
+          <h3>Max Z requires a reflectivity field</h3>
+          <p>
+            Max Z computes column-maximum reflectivity (dBZ) across all elevation sweeps. Switch Radar field
+            to DBZ to view the composite.
+          </p>
+          <button className="btn btn-outline" onClick={props.onSelectDbz}>
+            Switch to DBZ
+          </button>
+        </div>
+      );
+    } else if (maxzScan) {
+      legend = {
+        label: state.field === 'rainfall' ? 'Column max rate' : 'Max Z',
+        units,
+        min: state.min,
+        max: state.max,
+        palette,
+      };
+      body = (
+        <Plot
+          scan={maxzScan}
+          transform={transform}
+          units={units}
+          palette={palette}
+          range={state.range}
+          min={state.min}
+          max={state.max}
+          map={false}
+          rings={state.rings}
+          threshold={state.threshold}
+          pin={state.pin}
+          onPin={(pin) => set({ pin })}
+          label={day ? `${catalog!.site.name} · Max Z · ${timeLabel(state.time)}` : 'Max Z composite'}
+          canvasRef={canvasRef}
+        />
+      );
+      if (maxzScan.maxz) {
+        const mz = maxzScan.maxz;
+        footnote = (
+          <div className="rainfall-method">
+            <strong>
+              Column maximum across {mz.sweeps_used} sweeps ({mz.min_elevation_deg}°–{mz.max_elevation_deg}°).
+            </strong>{' '}
+            4/3 Earth ground-range projection ≤ {mz.max_height_km} km.
+            {mz.storm_max_dbz !== null &&
+              ` Peak ${mz.storm_max_dbz} dBZ${mz.storm_peak_height_km !== null ? ` at ${mz.storm_peak_height_km} km` : ''}.`}
+            {mz.echo_top_18_km !== null && ` Echo top (≥ 18 dBZ): ${mz.echo_top_18_km} km.`}
+            {mz.echo_top_35_km !== null && ` Core top (≥ 35 dBZ): ${mz.echo_top_35_km} km.`}
+          </div>
+        );
+      }
+    }
   } else if (state.view === 'compare' && pair) {
     const shortName = kind === 'zdr' ? 'ZDR' : kind === 'kdp' ? 'KDP' : kind === 'vel' ? 'VEL' : 'DBZ';
     const productNote = day
@@ -701,9 +787,13 @@ export default function PlotPanel(props: Props) {
         </div>
         <div className="plot-toolbar-right">
           <span className="plot-tag">
-            {state.view === 'accum' ? 'Accumulation' : fieldLabel}
+            {state.view === 'accum' ? 'Accumulation' : state.view === 'maxz' ? 'Max Z' : fieldLabel}
             <span className="plot-tag-dot" />
-            {state.view === 'section' ? `${sweeps.length} sweeps` : `${scan?.elevation.toFixed(1) ?? '—'}°`}
+            {state.view === 'section'
+              ? `${sweeps.length} sweeps`
+              : state.view === 'maxz'
+                ? `${maxzScan?.maxz?.sweeps_used ?? catalog?.fixed_angles.length ?? upload?.sweeps ?? '—'} sweeps`
+                : `${scan?.elevation.toFixed(1) ?? '—'}°`}
           </span>
           {props.toolbarAction}
         </div>

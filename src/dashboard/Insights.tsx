@@ -5,6 +5,7 @@ import {
   beamHeight,
   demoScan,
   histogram,
+  nearestGate,
   rainRate,
   scanStats,
   TIMES,
@@ -108,6 +109,11 @@ export default function Insights({
   }, [state.pin, state.elevation, scan, demo, transform, day, dualPol, daySeries, pinKey]);
 
   const peakRate = !dualPol && stats ? rainRate(stats.max, state.a, state.b) : null;
+  const isMaxZ = scan?.field === 'max_z' && !!scan.maxz;
+  const pinIdx = state.pin && scan && isMaxZ ? nearestGate(scan, state.pin) : null;
+  const pinPeakH = pinIdx ? (scan?.peak_heights?.[pinIdx.ai]?.[pinIdx.ri] ?? null) : null;
+  const pinPeakEl = pinIdx ? (scan?.peak_elevations?.[pinIdx.ai]?.[pinIdx.ri] ?? null) : null;
+  const pinVal = state.pin && scan && isMaxZ ? valueAt(scan, state.pin) : null;
 
   return (
     <>
@@ -124,7 +130,9 @@ export default function Insights({
                 ? 'Maximum KDP'
                 : kind === 'vel'
                   ? 'Velocity range (min / max)'
-                  : 'Maximum reflectivity'}
+                  : isMaxZ
+                    ? 'Column max Z'
+                    : 'Maximum reflectivity'}
           </span>
           <strong>
             {kind === 'vel' ? (
@@ -134,7 +142,13 @@ export default function Insights({
               </>
             ) : (
               <>
-                {stats?.max.toFixed(kind === 'kdp' ? 2 : 1) ?? '—'} <small>{dist.unit}</small>
+                {stats?.max.toFixed(kind === 'kdp' ? 2 : 1) ?? '—'}{' '}
+                <small>
+                  {dist.unit}
+                  {isMaxZ && scan.maxz?.storm_peak_height_km != null
+                    ? ` · at ${scan.maxz.storm_peak_height_km} km`
+                    : ''}
+                </small>
               </>
             )}
           </strong>
@@ -153,6 +167,17 @@ export default function Insights({
                     : scan?.nyquist_velocity
                       ? `Nyquist ±${scan.nyquist_velocity} m/s`
                       : '<0 inbound · >0 outbound'}
+              </small>
+            </strong>
+          </div>
+        ) : isMaxZ && state.field !== 'rainfall' ? (
+          <div>
+            <span>Echo top (≥ 18 dBZ)</span>
+            <strong>
+              {scan.maxz?.echo_top_18_km != null ? scan.maxz.echo_top_18_km.toFixed(1) : '—'}{' '}
+              <small>
+                km
+                {scan.maxz?.echo_top_35_km != null ? ` · ≥35 dBZ: ${scan.maxz.echo_top_35_km} km` : ''}
               </small>
             </strong>
           </div>
@@ -203,8 +228,12 @@ export default function Insights({
           {state.pin && scan ? (
             <>
               <p className="insight-meta">
-                {state.pin.az.toFixed(1)}° / {state.pin.range.toFixed(1)} km · beam{' '}
-                {beamHeight(state.pin.range, scan.elevation).toFixed(2)} km above antenna
+                {state.pin.az.toFixed(1)}° / {state.pin.range.toFixed(1)} km ·{' '}
+                {isMaxZ
+                  ? pinPeakH != null
+                    ? `Max Z ${pinVal != null ? `${transform(pinVal).toFixed(1)} ${units} · ` : ''}peak at ${pinPeakH.toFixed(2)} km${pinPeakEl != null ? ` (${pinPeakEl.toFixed(1)}°)` : ''}`
+                    : 'No echo in column'
+                  : `beam ${beamHeight(state.pin.range, scan.elevation).toFixed(2)} km above antenna`}
               </p>
               {day && !dualPol && (
                 <p className="insight-meta">Whole day · lowest-sweep product (0.5°, 1° × 600 m)</p>
@@ -250,7 +279,7 @@ export default function Insights({
         </section>
         <section className="insight-card" aria-labelledby="dist-title">
           <header>
-            <h2 id="dist-title">{dist.title}</h2>
+            <h2 id="dist-title">{isMaxZ ? 'Column max Z distribution' : dist.title}</h2>
             <span className="insight-meta">{dist.binLabel}</span>
           </header>
           {scan ? (

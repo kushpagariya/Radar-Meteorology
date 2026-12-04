@@ -805,6 +805,13 @@ export default function Dashboard({ page }: { page: Page }) {
                   playing={playing}
                   setPlaying={setPlaying}
                   onUseDemo={() => goTo('library')}
+                  onSelectDbz={() =>
+                    selectSourceField(
+                      day
+                        ? 'DBZ'
+                        : currentUpload?.fields.find((f) => polarKind(f.name, f.units) === 'dbz')?.name || '',
+                    )
+                  }
                   onMethods={() => goTo('methods')}
                   canvasRef={canvas}
                   onDisplayed={setOverride}
@@ -834,7 +841,7 @@ export default function Dashboard({ page }: { page: Page }) {
               <Insights
                 state={state}
                 set={set}
-                scan={scan}
+                scan={state.view === 'maxz' ? (override?.field === 'max_z' ? override : null) : scan}
                 transform={transform}
                 units={units}
                 kind={kind}
@@ -845,7 +852,9 @@ export default function Dashboard({ page }: { page: Page }) {
                   ? 'Regional context is schematic; place markers are approximate. Uploaded scans use source site metadata. '
                   : state.view === 'section'
                     ? 'Cross-sections join separate sweeps; gaps between beams are not interpolated. '
-                    : 'PPI shows the selected elevation aloft; it is not a surface rainfall measurement. '}
+                    : state.view === 'maxz'
+                      ? 'Max Z projects all PPI sweeps onto ground range (4/3 Earth model); gaps between high-tilt beams are not filled. '
+                      : 'PPI shows the selected elevation aloft; it is not a surface rainfall measurement. '}
                 <button className="text-button" onClick={() => goTo('methods')}>
                   Read methodology <ArrowRight size={12} />
                 </button>

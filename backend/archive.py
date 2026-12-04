@@ -11,7 +11,7 @@ from threading import RLock
 import numpy as np
 
 from .pipeline import DEFAULT_OUT, VolumeRef, accumulate, decode
-from .science import read_scan
+from .science import compute_max_z, read_scan
 
 _lock = RLock()
 
@@ -35,6 +35,7 @@ class _LRU(OrderedDict):
 _cubes = _LRU(3)      # decoded day cubes (~60 MB each as float32)
 _raw = _LRU(6)        # raw volume bytes (5–17 MB each)
 _sweeps = _LRU(96)    # decoded display sweeps
+_maxz = _LRU(32)      # column-maximum reflectivity composites
 
 
 class Archive:
@@ -92,6 +93,23 @@ class Archive:
                          'source': f"{c['site']['name']} CfRadial volume {v['volume_number']}; {field}; no attenuation correction"})
             return scan
         return _sweeps.get_or((date, index, field, sweep), load)
+
+    def max_z(self, date, index, field='DBZ'):
+        def load():
+            c, v = self._volume(date, index)
+            if field not in v['fields']:
+                raise ValueError(f'Field {field} is not in this volume.')
+            src = v['source']
+            ref = VolumeRef(src['path'], src['member'], datetime.fromisoformat(v['start']))
+            try:
+                raw = _raw.get_or((date, index), ref.read_bytes)
+            except FileNotFoundError:
+                raise FileNotFoundError('The original archive for this volume has moved. Re-run the pipeline ingest.')
+            scan = compute_max_z(raw, field)
+            scan.update({'id': f'{date}-{index}-{field}-maxz', 'name': v['name'], 'synthetic': False,
+                         'source': f"{c['site']['name']} CfRadial volume {v['volume_number']}; Max Z ({field}); no attenuation correction"})
+            return scan
+        return _maxz.get_or((date, index, field), load)
 
     def _grid_scan(self, date, values, name, field, units, timestamp, cube):
         site = self.catalog(date)['site']

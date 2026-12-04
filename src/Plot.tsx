@@ -329,14 +329,23 @@ export default function Plot({
   const readout = probe ?? pin;
   const idx = readout ? nearestGate(scan, readout) : null;
   const raw = idx ? (scan.values[idx.ai]?.[idx.ri] ?? null) : null;
-  const height = readout && scan.field !== 'accumulation' ? beamHeight(readout.range, scan.elevation) : null;
+  const peakH = idx ? (scan.peak_heights?.[idx.ai]?.[idx.ri] ?? null) : null;
+  const peakEl = idx ? (scan.peak_elevations?.[idx.ai]?.[idx.ri] ?? null) : null;
+  const height =
+    readout && scan.field !== 'accumulation' && !scan.peak_heights
+      ? beamHeight(readout.range, scan.elevation)
+      : null;
 
   return (
     <div className={`radar-plot ${compact ? 'compact' : ''}`}>
       <canvas
         ref={ref}
         tabIndex={compact ? -1 : 0}
-        aria-label={`${label ?? (scan.synthetic ? 'Illustrative' : 'Uploaded')} PPI, elevation ${scan.elevation} degrees. Use arrow keys to inspect gates, Enter to pin a gate, Escape to clear.`}
+        aria-label={
+          scan.maxz
+            ? `${label ?? 'Max Z'} composite across ${scan.maxz.sweeps_used} sweeps. Use arrow keys to inspect gates, Enter to pin a gate, Escape to clear.`
+            : `${label ?? (scan.synthetic ? 'Illustrative' : 'Uploaded')} PPI, elevation ${scan.elevation} degrees. Use arrow keys to inspect gates, Enter to pin a gate, Escape to clear.`
+        }
         onPointerMove={move}
         onPointerLeave={() => {
           setProbe(null);
@@ -388,7 +397,9 @@ export default function Plot({
               </span>
               <span>
                 {readout.az.toFixed(1)}° / {readout.range.toFixed(1)} km
-                {height !== null && ` · beam ${height.toFixed(2)} km`}
+                {peakH !== null
+                  ? ` · peak at ${peakH.toFixed(2)} km${peakEl !== null ? ` (${peakEl.toFixed(1)}°)` : ''}`
+                  : height !== null && ` · beam ${height.toFixed(2)} km`}
               </span>
             </>
           ) : (
