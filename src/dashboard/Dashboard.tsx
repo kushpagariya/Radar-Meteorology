@@ -25,10 +25,10 @@ import {
   demoScan,
   DEMO_RANGE_KM,
   formatDay,
-  isZdrName,
+  POLAR_SCALES,
+  polarKind,
   rainRate,
   TIMES,
-  ZDR_SCALE,
   type ArchiveCatalog,
   type Scan,
 } from '../data';
@@ -37,7 +37,7 @@ import CalendarDropdown from './CalendarDropdown';
 import Insights from './Insights';
 import Library from './Library';
 import Methods from './Methods';
-import PlotPanel, { accumScale, DIFF_SCALE, ZDR_DIFF_SCALE } from './PlotPanel';
+import PlotPanel, { accumScale, DIFF_SCALE, KDP_DIFF_SCALE, ZDR_DIFF_SCALE } from './PlotPanel';
 import { exportCsv, exportJson, exportPng } from './exporters';
 import {
   dayOf,
@@ -149,14 +149,17 @@ export default function Dashboard({ page }: { page: Page }) {
   const dayField = state.sf || 'DBZ';
   const sourceField = day ? dayField : state.sf;
   const activeUploadField = currentUpload?.fields.find((f) => f.name === sourceField);
-  const isZdr = !demo && isZdrName(sourceField, activeUploadField?.units ?? scan?.units);
+  const kind = demo ? 'dbz' : polarKind(sourceField, activeUploadField?.units ?? scan?.units);
 
   const transform = useMemo(
     () =>
-      !isZdr && state.field === 'rainfall' ? (v: number) => rainRate(v, state.a, state.b) : (v: number) => v,
-    [isZdr, state.field, state.a, state.b],
+      kind === 'dbz' && state.field === 'rainfall'
+        ? (v: number) => rainRate(v, state.a, state.b)
+        : (v: number) => v,
+    [kind, state.field, state.a, state.b],
   );
-  const units = isZdr ? 'dB' : state.field === 'rainfall' ? 'mm/hr' : 'dBZ';
+  const units =
+    kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : state.field === 'rainfall' ? 'mm/hr' : 'dBZ';
 
   // Keep the URL in sync so any view can be shared or bookmarked.
   useEffect(() => {
@@ -209,10 +212,11 @@ export default function Dashboard({ page }: { page: Page }) {
     if (demo || day || !currentUpload || state.sf) return;
     const first = currentUpload.fields[0];
     if (!first) return;
-    const zdr = isZdrName(first.name, first.units);
+    const nextKind = polarKind(first.name, first.units);
+    const scale = POLAR_SCALES[nextKind];
     set(
-      zdr
-        ? { sf: first.name, field: 'reflectivity', min: ZDR_SCALE.min, max: ZDR_SCALE.max, threshold: null }
+      nextKind !== 'dbz'
+        ? { sf: first.name, field: 'reflectivity', min: scale.min, max: scale.max, threshold: null }
         : { sf: first.name },
     );
   }, [demo, day, currentUpload, state.sf, set]);
@@ -316,9 +320,9 @@ export default function Dashboard({ page }: { page: Page }) {
         ...state,
         source: `day:${date}`,
         sf: 'DBZ',
-        min: isZdr ? 0 : state.min,
-        max: isZdr ? (state.field === 'rainfall' ? 50 : 60) : state.max,
-        threshold: isZdr ? null : state.threshold,
+        min: kind !== 'dbz' ? 0 : state.min,
+        max: kind !== 'dbz' ? (state.field === 'rainfall' ? 50 : 60) : state.max,
+        threshold: kind !== 'dbz' ? null : state.threshold,
         time: busiest,
         compareTime: Math.max(0, busiest - 3),
         elevation: c.fixed_angles[0],
@@ -335,26 +339,26 @@ export default function Dashboard({ page }: { page: Page }) {
 
   function selectSourceField(nextField: string) {
     const nextUnits = currentUpload?.fields.find((f) => f.name === nextField)?.units;
-    const nextZdr = isZdrName(nextField, nextUnits);
-    if (nextZdr === isZdr) {
+    const nextKind = polarKind(nextField, nextUnits);
+    if (nextKind === kind) {
       set({ sf: nextField });
-    } else if (nextZdr) {
-      set({ sf: nextField, field: 'reflectivity', min: ZDR_SCALE.min, max: ZDR_SCALE.max, threshold: null });
     } else {
-      set({ sf: nextField, field: 'reflectivity', min: 0, max: 60, threshold: null });
+      const scale = POLAR_SCALES[nextKind];
+      set({ sf: nextField, field: 'reflectivity', min: scale.min, max: scale.max, threshold: null });
     }
   }
 
   function resetSettings() {
     setPlaying(false);
     const defaultSf = day ? 'DBZ' : currentUpload?.fields[0]?.name || '';
-    const defaultZdr = !demo && isZdrName(defaultSf, currentUpload?.fields[0]?.units);
+    const defaultKind = demo ? 'dbz' : polarKind(defaultSf, currentUpload?.fields[0]?.units);
+    const scale = POLAR_SCALES[defaultKind];
     set({
       ...DEFAULTS,
       source: state.source,
       sf: defaultSf,
-      min: defaultZdr ? ZDR_SCALE.min : 0,
-      max: defaultZdr ? ZDR_SCALE.max : 60,
+      min: scale.min,
+      max: scale.max,
       range: activeRange,
     });
   }
@@ -442,17 +446,19 @@ export default function Dashboard({ page }: { page: Page }) {
 
   function openUpload(item: Uploaded) {
     const first = item.fields[0];
-    const firstZdr = isZdrName(first?.name, first?.units);
+    const nextKind = polarKind(first?.name, first?.units);
+    const scale = POLAR_SCALES[nextKind];
     setSweep(0);
     setPlaying(false);
     const next: ViewState = {
       ...state,
       source: item.id,
       sf: first?.name || '',
-      field: firstZdr ? 'reflectivity' : state.field,
-      min: firstZdr ? ZDR_SCALE.min : isZdr ? 0 : state.min,
-      max: firstZdr ? ZDR_SCALE.max : isZdr ? (state.field === 'rainfall' ? 50 : 60) : state.max,
-      threshold: firstZdr || isZdr ? null : state.threshold,
+      field: nextKind !== 'dbz' ? 'reflectivity' : state.field,
+      min: nextKind !== 'dbz' ? scale.min : kind !== 'dbz' ? 0 : state.min,
+      max:
+        nextKind !== 'dbz' ? scale.max : kind !== 'dbz' ? (state.field === 'rainfall' ? 50 : 60) : state.max,
+      threshold: nextKind !== 'dbz' || kind !== 'dbz' ? null : state.threshold,
       view: 'ppi',
       pin: null,
       range: FULL_RANGE,
@@ -495,12 +501,14 @@ export default function Dashboard({ page }: { page: Page }) {
       displayed,
       sweeps,
       transform,
-      isZdr,
-      units: isDiff ? (isZdr ? 'ΔdB' : 'ΔdBZ') : isAccum ? 'mm' : units,
+      kind,
+      units: isDiff ? (kind === 'zdr' ? 'ΔdB' : kind === 'kdp' ? 'Δ°/km' : 'ΔdBZ') : isAccum ? 'mm' : units,
       scale: isDiff
-        ? isZdr
+        ? kind === 'zdr'
           ? ZDR_DIFF_SCALE
-          : DIFF_SCALE
+          : kind === 'kdp'
+            ? KDP_DIFF_SCALE
+            : DIFF_SCALE
         : isAccum
           ? accumScale(displayed)
           : { min: state.min, max: state.max },
@@ -749,7 +757,7 @@ export default function Dashboard({ page }: { page: Page }) {
                   catalog={dayCatalog}
                   sourceField={sourceField}
                   setSourceField={selectSourceField}
-                  isZdr={isZdr}
+                  kind={kind}
                   sweep={sweep}
                   setSweep={setSweep}
                   activeRange={activeRange}
@@ -762,7 +770,7 @@ export default function Dashboard({ page }: { page: Page }) {
                   upload={currentUpload}
                   catalog={dayCatalog}
                   sourceField={sourceField}
-                  isZdr={isZdr}
+                  kind={kind}
                   sweepIndex={sweepIndex}
                   busy={busy}
                   service={service}
@@ -803,7 +811,7 @@ export default function Dashboard({ page }: { page: Page }) {
                 scan={scan}
                 transform={transform}
                 units={units}
-                isZdr={isZdr}
+                kind={kind}
                 catalog={dayCatalog}
               />
               <p className="workspace-footnote">

@@ -341,14 +341,37 @@ export const SOURCE_FIELDS: Record<string, string> = {
   DBZV: 'DBZV · vertical channel',
   DBZE: 'DBZE · enhanced',
   ZDR: 'ZDR · differential reflectivity',
+  KDP: 'KDP · specific diff. phase',
 };
 export const DBZ_FIELDS = SOURCE_FIELDS;
 export const ZDR_SCALE = { min: -3, max: 6, threshold: 1.5 };
+export const KDP_SCALE = { min: -0.5, max: 2.5, threshold: 0.5 };
+
+export type PolarKind = 'dbz' | 'zdr' | 'kdp';
 
 export function isZdrName(name?: string, units?: string) {
   if (units?.trim().toLowerCase() === 'db') return true;
-  return !!name && /zdr|differential/i.test(name);
+  return !!name && /zdr|differential_reflectivity/i.test(name);
 }
+
+export function isKdpName(name?: string, units?: string) {
+  const u = units?.trim().toLowerCase();
+  if (u === '°/km' || u === 'deg/km' || u === 'degrees/km' || u === 'deg km-1' || u === 'degree/km')
+    return true;
+  return !!name && /kdp|specific_differential_phase/i.test(name);
+}
+
+export function polarKind(name?: string, units?: string): PolarKind {
+  if (isZdrName(name, units)) return 'zdr';
+  if (isKdpName(name, units)) return 'kdp';
+  return 'dbz';
+}
+
+export const POLAR_SCALES: Record<PolarKind, { min: number; max: number; threshold: number }> = {
+  dbz: { min: 0, max: 60, threshold: 40 },
+  zdr: ZDR_SCALE,
+  kdp: KDP_SCALE,
+};
 
 /** "12:00 UTC" from an ISO timestamp. */
 export function utcClock(iso: string) {

@@ -3,12 +3,13 @@ import { Check, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
   DEMO_ELEVATIONS,
   formatDistance,
+  POLAR_SCALES,
   SOURCE_FIELDS,
   TIMES,
-  ZDR_SCALE,
   ZR_PRESETS,
   type ArchiveCatalog,
   type Field,
+  type PolarKind,
   type Scan,
 } from '../data';
 import { isDay, type ViewState } from './state';
@@ -23,7 +24,7 @@ type Props = {
   catalog: ArchiveCatalog | null;
   sourceField: string;
   setSourceField: (v: string) => void;
-  isZdr: boolean;
+  kind: PolarKind;
   sweep: number;
   setSweep: (v: number) => void;
   activeRange: number;
@@ -38,7 +39,7 @@ export default function ControlPanel({
   catalog,
   sourceField,
   setSourceField,
-  isZdr,
+  kind,
   sweep,
   setSweep,
   activeRange,
@@ -47,9 +48,11 @@ export default function ControlPanel({
   const demo = state.source === 'demo';
   const day = isDay(state.source) ? catalog : null;
   const preset = ZR_PRESETS.find((p) => p.id === state.zr) ?? ZR_PRESETS[0];
-  const showsRain = (!isZdr && state.field === 'rainfall') || state.view === 'accum';
+  const showsRain = (kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum';
   const fixedScale = state.view === 'accum' || (state.view === 'compare' && state.compareMode === 'diff');
-  const minGap = isZdr ? 0.5 : 1;
+  const decimalScale = kind !== 'dbz';
+  const minGap = decimalScale ? 0.5 : 1;
+  const thresholdUnit = kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : 'dBZ';
   const tz = useTimeZone();
   const [resetDone, setResetDone] = useState(false);
   const resetTimer = useRef<number | undefined>(undefined);
@@ -109,12 +112,19 @@ export default function ControlPanel({
       )}
       <label>
         Radar moment
-        {isZdr ? (
+        {kind === 'zdr' ? (
           <>
             <select value="zdr" disabled>
               <option value="zdr">Differential reflectivity · dB</option>
             </select>
             <span className="field-note">Drop shape (H/V ratio) · &gt; 0 dB = oblate rain</span>
+          </>
+        ) : kind === 'kdp' ? (
+          <>
+            <select value="kdp" disabled>
+              <option value="kdp">Specific diff. phase · °/km</option>
+            </select>
+            <span className="field-note">Phase shift rate · high °/km = heavy liquid rain</span>
           </>
         ) : (
           <select
@@ -274,7 +284,7 @@ export default function ControlPanel({
               value={state.min}
               min={-40}
               max={state.max - minGap}
-              step={isZdr ? 0.5 : 1}
+              step={decimalScale ? 0.5 : 1}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) set({ min: Math.min(v, state.max - minGap) });
@@ -287,8 +297,8 @@ export default function ControlPanel({
               type="number"
               value={state.max}
               min={state.min + minGap}
-              max={isZdr ? 20 : state.field === 'rainfall' ? 500 : 100}
-              step={isZdr ? 0.5 : 1}
+              max={kind === 'zdr' ? 20 : kind === 'kdp' ? 40 : state.field === 'rainfall' ? 500 : 100}
+              step={decimalScale ? 0.5 : 1}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) set({ max: Math.max(v, state.min + minGap) });
@@ -306,25 +316,25 @@ export default function ControlPanel({
           <input
             type="checkbox"
             checked={state.threshold !== null}
-            onChange={(e) => set({ threshold: e.target.checked ? (isZdr ? ZDR_SCALE.threshold : 40) : null })}
+            onChange={(e) => set({ threshold: e.target.checked ? POLAR_SCALES[kind].threshold : null })}
           />
           <span>Highlight ≥</span>
         </label>
         <label className="inline-number">
-          <span className="visually-hidden">Highlight threshold in {isZdr ? 'dB' : 'dBZ'}</span>
+          <span className="visually-hidden">Highlight threshold in {thresholdUnit}</span>
           <input
             type="number"
-            value={state.threshold ?? (isZdr ? ZDR_SCALE.threshold : 40)}
+            value={state.threshold ?? POLAR_SCALES[kind].threshold}
             disabled={state.threshold === null}
-            min={isZdr ? -10 : -20}
-            max={isZdr ? 15 : 80}
-            step={isZdr ? 0.5 : 5}
+            min={kind === 'zdr' ? -10 : kind === 'kdp' ? -5 : -20}
+            max={kind === 'zdr' ? 15 : kind === 'kdp' ? 20 : 80}
+            step={kind === 'kdp' ? 0.25 : kind === 'zdr' ? 0.5 : 5}
             onChange={(e) => {
               const v = Number(e.target.value);
               if (Number.isFinite(v)) set({ threshold: v });
             }}
           />
-          <span className="control-unit">{isZdr ? 'dB' : 'dBZ'}</span>
+          <span className="control-unit">{thresholdUnit}</span>
         </label>
       </div>
       <button type="button" className="btn btn-outline reset-controls" onClick={handleReset}>

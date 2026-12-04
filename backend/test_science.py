@@ -30,6 +30,10 @@ def write_fixture(path, packed=False):
         dbz.units='dBZ';dbz.scale_factor=.5;dbz.add_offset=-10;dbz[:]=values
         zdr=ds.createVariable('ZDR','f4',dims,fill_value=-9999.0)
         zdr.units='dB';zdr[:]=np.linspace(-2.5,5.0,32).reshape(values.shape)
+        kdp=ds.createVariable('KDP','f4',dims,fill_value=-9999.0)
+        kdp.units='deg/km';kdp[:]=np.linspace(-0.5,3.5,32).reshape(values.shape)
+        phidp=ds.createVariable('PHIDP','f4',dims,fill_value=-9999.0)
+        phidp.units='deg';phidp[:]=90.0
         snr=ds.createVariable('SNR','f4',dims,fill_value=-9999.0)
         snr.units='dB';snr[:]=15.0
 
@@ -54,22 +58,46 @@ class ScienceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'fixture.nc';write_fixture(path)
             fields={f['name']:f for f in inspect_netcdf(path)['fields']}
-            self.assertEqual(set(fields.keys()),{'DBZH','ZDR'})
+            self.assertEqual(set(fields.keys()),{'DBZH','ZDR','KDP'})
             self.assertEqual(fields['ZDR']['units'],'dB')
+            self.assertEqual(fields['KDP']['units'],'deg/km')
             scan=read_scan(path,'DBZH',1)
             self.assertAlmostEqual(scan['ranges'][0],.1);self.assertAlmostEqual(scan['elevation'],1.5)
             self.assertEqual(scan['values'][0],[16,17,18,19]);self.assertTrue(scan['timestamp'].startswith('2026-07-15T00:04:00'))
             zdr_scan=read_scan(path,'ZDR',0)
             self.assertEqual(zdr_scan['units'],'dB')
             self.assertAlmostEqual(zdr_scan['values'][0][0],-2.5,places=4)
-            with self.assertRaisesRegex(ValueError,'differential reflectivity'):
+            kdp_scan=read_scan(path,'KDP',0)
+            self.assertEqual(kdp_scan['units'],'°/km')
+            self.assertAlmostEqual(kdp_scan['values'][0][0],-0.5,places=4)
+            with self.assertRaisesRegex(ValueError,'KDP'):
                 read_scan(path,'SNR',0)
+            with self.assertRaisesRegex(ValueError,'KDP'):
+                read_scan(path,'PHIDP',0)
     def test_packed_ray_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'packed.nc';write_fixture(path,True)
-            self.assertEqual(len(inspect_netcdf(path)['fields']),2)
+            self.assertEqual(len(inspect_netcdf(path)['fields']),3)
             self.assertEqual(read_scan(path,'DBZH',1)['values'][0],[16,17,18,19])
             self.assertEqual(read_scan(path,'ZDR',1)['units'],'dB')
+            self.assertEqual(read_scan(path,'KDP',1)['units'],'°/km')
+    def test_wrapped_sigmet_kdp_decoding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'sigmet_kdp.nc';write_fixture(path,True)
+            with Dataset(path,'a') as ds:
+                k=ds.createVariable('KDP_SIGMET','i2',('n_points',),fill_value=-32768)
+                k.units='deg/km';k.scale_factor=0.01;k.add_offset=-327.68
+                k.set_auto_maskandscale(False)
+                # 0 = missing, -32768 = 0.00, -32568 (uint16 32968) = +2.00, 32718 = -0.50
+                raw=np.zeros(32,dtype=np.int16)
+                raw[0:4]=[0,-32768,-32568,32718]
+                k[:]=raw
+            scan=read_scan(path,'KDP_SIGMET',0)
+            self.assertEqual(scan['units'],'°/km')
+            self.assertIsNone(scan['values'][0][0])
+            self.assertAlmostEqual(scan['values'][0][1],0.0,places=4)
+            self.assertAlmostEqual(scan['values'][0][2],2.0,places=4)
+            self.assertAlmostEqual(scan['values'][0][3],-0.5,places=4)
     def test_rhi_is_not_misrepresented_as_ppi(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'rhi.nc';write_fixture(path)
@@ -99,6 +127,8 @@ class ScienceTests(unittest.TestCase):
                 self.assertEqual(result.status_code,200,result.text);self.assertFalse(result.json()['synthetic'])
                 zdr=client.get(f'/api/files/{file_id}/scan',params={'field':'ZDR','sweep':0})
                 self.assertEqual(zdr.status_code,200,zdr.text);self.assertEqual(zdr.json()['units'],'dB')
+                kdp=client.get(f'/api/files/{file_id}/scan',params={'field':'KDP','sweep':0})
+                self.assertEqual(kdp.status_code,200,kdp.text);self.assertEqual(kdp.json()['units'],'°/km')
                 listed=client.get('/api/files').json()
                 self.assertEqual([f['id'] for f in listed],[file_id]);self.assertNotIn('_path',listed[0])
                 self.assertEqual(client.delete(f'/api/files/{file_id}').status_code,200)

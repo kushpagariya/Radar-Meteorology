@@ -107,15 +107,35 @@ def _field_kind(name, var):
     units = str(getattr(var, 'units', '')).strip().lower()
     if units in ('dbz', 'dbzh'):
         return 'reflectivity', 'dBZ'
-    if units == 'db':
-        meta = ' '.join([
-            name,
-            str(getattr(var, 'standard_name', '')),
-            str(getattr(var, 'long_name', '')),
-        ]).lower()
-        if 'zdr' in meta or 'differential' in meta:
-            return 'zdr', 'dB'
+    meta = ' '.join([
+        name,
+        str(getattr(var, 'standard_name', '')),
+        str(getattr(var, 'long_name', '')),
+    ]).lower()
+    if units == 'db' and ('zdr' in meta or 'differential' in meta):
+        return 'zdr', 'dB'
+    if units in ('deg/km', 'degrees/km', 'deg km-1', 'degree/km', '°/km') and (
+        'kdp' in meta or 'specific' in meta or 'phase' in meta
+    ):
+        return 'kdp', '°/km'
     return None
+
+
+def _is_wrapped_u16(var):
+    """Detect Sigmet/RadxConvert unsigned 16-bit offset-binary fields stored in signed NetCDF3 int16."""
+    if getattr(var, 'dtype', None) != np.int16:
+        return False
+    scale = getattr(var, 'scale_factor', None)
+    offset = getattr(var, 'add_offset', None)
+    return scale is not None and offset is not None and float(scale) > 0 and abs(float(offset) + 32768.0 * float(scale)) < 1e-2
+
+
+def _decode_slice(var, key, wrapped_u16, scale, offset):
+    if not wrapped_u16:
+        return var[key]
+    raw = np.asarray(var[key], dtype=np.int16)
+    decoded = raw.astype(np.uint16).astype(float) * scale + offset
+    return np.ma.masked_where(raw == 0, decoded)
 
 
 def inspect_netcdf(path):
@@ -171,8 +191,13 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         var = group.variables[parts[-1]]
         kind_info = _field_kind(parts[-1], var)
         if kind_info is None:
-            raise ValueError('Only reflectivity (dBZ) and differential reflectivity (ZDR, dB) fields are supported.')
+            raise ValueError('Only reflectivity (dBZ), ZDR (dB) and KDP (deg/km) fields are supported.')
         field_kind, field_units = kind_info
+        wrapped_u16 = _is_wrapped_u16(var)
+        var_scale = float(getattr(var, 'scale_factor', 1.0)) if wrapped_u16 else 1.0
+        var_offset = float(getattr(var, 'add_offset', 0.0)) if wrapped_u16 else 0.0
+        if wrapped_u16:
+            var.set_auto_maskandscale(False)
         az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
         range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
         if az_var is None or range_var is None:
@@ -230,9 +255,9 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
                     expected = float(origin[ray]) + np.arange(count) * float(spacing[ray])
                     if not np.allclose(expected, range_native[:count], rtol=1e-5, atol=1e-3):
                         raise ValueError('Variable ray gate spacing requires a separate geometry adapter.')
-                data[row, :count] = var[start:start+count]
+                data[row, :count] = _decode_slice(var, slice(start, start + count), wrapped_u16, var_scale, var_offset)
         else:
-            data = np.ma.asarray(var[tuple(index)], dtype=float)
+            data = np.ma.asarray(_decode_slice(var, tuple(index), wrapped_u16, var_scale, var_offset), dtype=float)
         if data.ndim != 2:
             raise ValueError('The selected reflectivity field is not a two-dimensional polar sweep.')
         if not packed and remaining_dims.index(ray_dim) != 0:
@@ -257,6 +282,8 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         values = np.ma.filled(data, np.nan)
         if field_kind == 'zdr':
             values[(values < -20) | (values > 20)] = np.nan
+        elif field_kind == 'kdp':
+            values[(values < -20) | (values > 40)] = np.nan
         else:
             values[(values < -80) | (values > 100)] = np.nan
         lat = _scalar(group, ['latitude', 'lat', 'radar_latitude'], _scalar(ds, ['latitude', 'lat', 'radar_latitude']))

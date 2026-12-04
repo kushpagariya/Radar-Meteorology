@@ -1,4 +1,4 @@
-import { DEMO_RANGE_KM, isZdrName, ZDR_SCALE, ZR_PRESETS, type Field, type Gate } from '../data';
+import { DEMO_RANGE_KM, POLAR_SCALES, polarKind, ZR_PRESETS, type Field, type Gate } from '../data';
 
 export type Page = 'workspace' | 'library' | 'methods';
 export type View = 'ppi' | 'map' | 'section' | 'compare' | 'accum';
@@ -65,15 +65,16 @@ const num = (v: string | null, fallback: number, lo: number, hi: number) => {
 /** Reads shareable view state from the URL, clamping anything malformed back to safe defaults. */
 export function readState(params: URLSearchParams): ViewState {
   const sf = params.get('sf') || '';
-  const zdr = isZdrName(sf);
-  const field = !zdr && params.get('field') === 'rainfall' ? 'rainfall' : 'reflectivity';
+  const kind = polarKind(sf);
+  const scale = POLAR_SCALES[kind];
+  const field = kind === 'dbz' && params.get('field') === 'rainfall' ? 'rainfall' : 'reflectivity';
   const view = (VIEWS as string[]).includes(params.get('view') ?? '') ? (params.get('view') as View) : 'ppi';
   const preset = ZR_PRESETS.find((p) => p.id === params.get('zr')) ?? ZR_PRESETS[0];
   const elevation = num(params.get('el'), 0.5, 0, 90);
   const pinAz = params.get('az'),
     pinR = params.get('rg');
-  const defaultMin = zdr ? ZDR_SCALE.min : 0;
-  const defaultMax = zdr ? ZDR_SCALE.max : field === 'rainfall' ? 50 : 60;
+  const defaultMin = scale.min;
+  const defaultMax = kind === 'dbz' && field === 'rainfall' ? 50 : scale.max;
   const min = num(params.get('min'), defaultMin, -40, 499);
   return {
     source: params.get('src') || 'demo',
@@ -90,7 +91,7 @@ export function readState(params: URLSearchParams): ViewState {
     zr: preset.id,
     a: preset.id === 'custom' ? num(params.get('a'), 200, 1, 2000) : preset.a,
     b: preset.id === 'custom' ? num(params.get('b'), 1.6, 0.5, 3) : preset.b,
-    threshold: params.has('thr') ? num(params.get('thr'), zdr ? ZDR_SCALE.threshold : 40, -20, 80) : null,
+    threshold: params.has('thr') ? num(params.get('thr'), scale.threshold, -20, 80) : null,
     pin:
       pinAz !== null && pinR !== null ? { az: num(pinAz, 0, 0, 360), range: num(pinR, 10, 0, 2000) } : null,
     compareTime: Math.round(num(params.get('ct'), 0, 0, 1000)),
@@ -110,9 +111,10 @@ export function writeState(s: ViewState) {
   if (s.range !== DEMO_RANGE_KM) p.set('range', String(Number(s.range.toFixed(2))));
   if (s.view !== DEFAULTS.view) p.set('view', s.view);
   if (!s.rings) p.set('rings', '0');
-  const zdr = isZdrName(s.sf);
-  const defaultMin = zdr ? ZDR_SCALE.min : 0;
-  const defaultMax = zdr ? ZDR_SCALE.max : s.field === 'rainfall' ? 50 : 60;
+  const kind = polarKind(s.sf);
+  const scale = POLAR_SCALES[kind];
+  const defaultMin = scale.min;
+  const defaultMax = kind === 'dbz' && s.field === 'rainfall' ? 50 : scale.max;
   if (s.min !== defaultMin) p.set('min', String(s.min));
   if (s.max !== defaultMax) p.set('max', String(s.max));
   if (s.zr !== 'mp') p.set('zr', s.zr);

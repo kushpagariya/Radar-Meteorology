@@ -14,6 +14,7 @@ import {
   TIMES,
   utcClock,
   type ArchiveCatalog,
+  type PolarKind,
   type Scan,
 } from '../data';
 import DayStrip from './DayStrip';
@@ -31,6 +32,7 @@ const TABS: { id: View; label: string; icon: typeof Radar }[] = [
 const NO_SCANS: Scan[] = [];
 export const DIFF_SCALE = { min: -20, max: 20 };
 export const ZDR_DIFF_SCALE = { min: -4, max: 4 };
+export const KDP_DIFF_SCALE = { min: -2, max: 2 };
 export const ACCUM_WINDOWS = [1, 3, 6, 24];
 
 /** Accumulation colour scale: 12 equal steps up to a round maximum that fits the data. */
@@ -184,7 +186,7 @@ type Props = {
   upload: Uploaded | undefined;
   catalog: ArchiveCatalog | null;
   sourceField: string;
-  isZdr: boolean;
+  kind: PolarKind;
   sweepIndex: number;
   busy: boolean;
   service: boolean;
@@ -210,7 +212,7 @@ export default function PlotPanel(props: Props) {
     scan,
     upload,
     catalog,
-    isZdr,
+    kind,
     sweepIndex,
     busy,
     service,
@@ -258,11 +260,12 @@ export default function PlotPanel(props: Props) {
 
   // --- Comparison ------------------------------------------------------------------------------------
   const compareTime = day ? Math.min(state.compareTime, catalog!.volumes.length - 1) : state.compareTime;
+  const dualPol = kind !== 'dbz';
   const products = useLoader<[Scan, Scan]>(
     state.view === 'compare' && !!day,
-    `${day}|${compareTime}|${state.time}|${isZdr ? field : 'DBZ_PRODUCT'}|${isZdr ? sweepIndex : 0}`,
+    `${day}|${compareTime}|${state.time}|${dualPol ? field : 'DBZ_PRODUCT'}|${dualPol ? sweepIndex : 0}`,
     (signal) =>
-      isZdr
+      dualPol
         ? Promise.all([
             fetchJson<Scan>(
               `/api/archive/${day}/volumes/${compareTime}/sweep?field=${field}&sweep=${sweepIndex}`,
@@ -326,11 +329,14 @@ export default function PlotPanel(props: Props) {
   useEffect(() => onDisplayed(displayed), [displayed, onDisplayed]);
 
   const sectionAz = state.pin?.az ?? 270;
-  const fieldLabel = isZdr
-    ? 'Differential reflectivity'
-    : state.field === 'reflectivity'
-      ? 'Reflectivity'
-      : 'Rainfall rate';
+  const fieldLabel =
+    kind === 'zdr'
+      ? 'Differential reflectivity'
+      : kind === 'kdp'
+        ? 'Specific diff. phase'
+        : state.field === 'reflectivity'
+          ? 'Reflectivity'
+          : 'Rainfall rate';
   const timeLabel = (i: number) => (day ? `${utcClock(catalog!.volumes[i].start)} UTC` : `${TIMES[i]} UTC`);
 
   function onTabKey(e: React.KeyboardEvent, i: number) {
@@ -461,15 +467,16 @@ export default function PlotPanel(props: Props) {
       </div>
     );
   } else if (state.view === 'compare' && pair) {
+    const shortName = kind === 'zdr' ? 'ZDR' : kind === 'kdp' ? 'KDP' : 'DBZ';
     const productNote = day
-      ? isZdr
-        ? ` · ${scan?.elevation.toFixed(1) ?? '0.5'}° ZDR sweep`
+      ? dualPol
+        ? ` · ${scan?.elevation.toFixed(1) ?? '0.5'}° ${shortName} sweep`
         : ' · lowest-sweep product'
       : '';
     if (state.compareMode === 'diff') {
       if (diff) {
-        const diffScale = isZdr ? ZDR_DIFF_SCALE : DIFF_SCALE;
-        const diffUnits = isZdr ? 'ΔdB' : 'ΔdBZ';
+        const diffScale = kind === 'zdr' ? ZDR_DIFF_SCALE : kind === 'kdp' ? KDP_DIFF_SCALE : DIFF_SCALE;
+        const diffUnits = kind === 'zdr' ? 'ΔdB' : kind === 'kdp' ? 'Δ°/km' : 'ΔdBZ';
         legend = { label: 'Change', units: diffUnits, ...diffScale, palette: DIVERGING };
         body = (
           <Plot
@@ -491,8 +498,8 @@ export default function PlotPanel(props: Props) {
             <GitCompare size={30} />
             <h3>Gate-by-gate difference needs matching rays</h3>
             <p>
-              Raw ZDR sweeps have slightly different ray azimuths between scans. Use Side by side to compare
-              ZDR across times, or switch to DBZ for co-registered difference.
+              Raw {shortName} sweeps have slightly different ray azimuths between scans. Use Side by side to
+              compare {shortName} across times, or switch to DBZ for co-registered difference.
             </p>
             <button className="btn btn-outline" onClick={() => set({ compareMode: 'side' })}>
               Side by side
@@ -548,8 +555,8 @@ export default function PlotPanel(props: Props) {
         </div>
         {day && (
           <p>
-            {isZdr
-              ? `Both scans show ${scan?.elevation.toFixed(1) ?? '0.5'}° ZDR sweeps.`
+            {dualPol
+              ? `Both scans show ${scan?.elevation.toFixed(1) ?? '0.5'}° ${shortName} sweeps.`
               : 'Both scans use the co-registered lowest-sweep product (1° × 600 m, RHOHV-screened).'}
           </p>
         )}
@@ -685,7 +692,7 @@ export default function PlotPanel(props: Props) {
       </div>
       <Colorbar {...legend} />
       {footnote}
-      {!isZdr && state.field === 'rainfall' && state.view !== 'accum' && (
+      {!dualPol && state.field === 'rainfall' && state.view !== 'accum' && (
         <div className="rainfall-method">
           <strong>Estimated from this scan.</strong> Z = {state.a} R<sup>{state.b}</sup>. Units: mm/hr. No
           attenuation correction or surface validation.{' '}
