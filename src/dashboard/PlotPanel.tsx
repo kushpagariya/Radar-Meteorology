@@ -6,6 +6,8 @@ import {
   Layers,
   LoaderCircle,
   Map,
+  Maximize2,
+  Minimize2,
   Play,
   Radar,
   Rows3,
@@ -365,6 +367,15 @@ export default function PlotPanel(props: Props) {
   }, [day, catalog, upload?.sweeps]);
   const [qvpSweep, setQvpSweep] = useState<number | null>(null);
   useEffect(() => setQvpSweep(null), [day, upload?.id]);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExpanded(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expanded]);
   const activeQvpSweep = qvpSweep ?? defaultQvpSweep;
 
   // --- QVP (Quasi-Vertical Profile) ------------------------------------------------------------------
@@ -881,7 +892,7 @@ export default function PlotPanel(props: Props) {
   }
 
   return (
-    <section className="plot-panel" aria-label="Radar visualization">
+    <section className={expanded ? 'plot-panel expanded' : 'plot-panel'} aria-label="Radar visualization">
       <div className="plot-toolbar">
         <div className="view-tabs" role="tablist" aria-label="Visualization">
           {TABS.map(({ id, label, icon: Icon }, i) => (
@@ -925,6 +936,17 @@ export default function PlotPanel(props: Props) {
                   : `${scan?.elevation.toFixed(1) ?? '—'}°`}
           </span>
           {props.toolbarAction}
+          <button
+            type="button"
+            className="btn btn-outline plot-expand-btn"
+            aria-label={expanded ? 'Collapse plot view' : 'Expand plot view'}
+            aria-pressed={expanded}
+            title={expanded ? 'Collapse plot (Esc)' : 'Expand plot'}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            <span className="plot-expand-label">{expanded ? 'Collapse' : 'Expand'}</span>
+          </button>
         </div>
       </div>
       <div id="plot-tabpanel" role="tabpanel" aria-labelledby={`tab-${state.view}`}>

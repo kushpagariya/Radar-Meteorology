@@ -492,7 +492,7 @@ select:focus-visible {
   color: #236269;
 }
 .dashboard-main {
-  padding: 31px 35px 20px;
+  padding: 20px 32px 18px;
   flex: 1;
   max-width: 1800px;
   width: 100%;
@@ -502,7 +502,7 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 26px;
+  margin-bottom: 18px;
   gap: 20px;
 }
 .page-heading h1 {
@@ -556,13 +556,13 @@ select:focus-visible {
 .dataset-strip {
   display: flex;
   align-items: center;
-  padding: 15px 18px;
+  padding: 12px 16px;
   background: #fafcf8;
   border: 1px solid #dce5d5;
   border-radius: 6px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
   gap: 12px;
-  min-height: 72px;
+  min-height: 60px;
 }
 .dataset-icon {
   color: #536b55;
@@ -1012,7 +1012,7 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 15px 20px 17px;
+  padding: 12px 20px 13px;
   font-size: 9px;
   color: #5c6654;
   border-top: 1px solid #e6ebdf;
@@ -1450,13 +1450,13 @@ select:focus-visible {
     padding-inline: 10px;
   }
   .plot-toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-.plot-tag {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .plot-tag {
     display: none;
   }
   .plot-panel .radar-plot {
@@ -2346,7 +2346,7 @@ select:focus-visible {
   border-radius: 3px;
 }
 .plot-panel .compare-grid .radar-plot {
-  height: 380px;
+  height: clamp(420px, calc(100vh - 360px), 700px);
 }
 
 .insight-grid {
@@ -3438,7 +3438,6 @@ select:focus-visible {
   background: #5fd0c6;
 }
 
-
 /* ---------------------------------------------------------------------------
    Fit-to-screen workspace (desktop/laptop).
    The radar box and regional map take the screen height left after the top bar,
@@ -3447,10 +3446,10 @@ select:focus-visible {
    --------------------------------------------------------------------------- */
 @media (min-width: 900px) {
   .plot-panel .radar-plot {
-    height: clamp(420px, calc(100vh - 450px), 900px);
+    height: clamp(520px, calc(100vh - 300px), 940px);
   }
   .regional-map {
-    height: clamp(460px, calc(100vh - 390px), 960px);
+    height: clamp(520px, calc(100vh - 280px), 960px);
   }
   /* Scan settings stay in view and scroll on their own instead of stretching the page. */
   .control-panel {
@@ -3486,7 +3485,10 @@ select:focus-visible {
   opacity: 0;
   visibility: hidden;
   transform: translateY(-4px);
-  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease,
+    visibility 0.15s;
   pointer-events: none;
 }
 .dataset-name:hover .dataset-tip,
@@ -3587,4 +3589,41 @@ select:focus-visible {
 }
 .control-panel .scan-time-block .scan-time-field {
   margin-bottom: 19px;
+}
+
+/* Expandable plot panel & toolbar toggle. */
+.plot-expand-btn {
+  gap: 6px;
+  padding: 7px 11px;
+}
+.plot-panel.expanded {
+  position: fixed;
+  inset: 16px;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  box-shadow:
+    0 0 0 100vmax rgba(10, 20, 18, 0.45),
+    0 24px 60px rgba(15, 29, 27, 0.28);
+}
+.plot-panel.expanded .radar-plot,
+.plot-panel.expanded .regional-map {
+  height: clamp(540px, calc(100vh - 210px), 1080px);
+}
+.plot-panel.expanded .compare-grid .radar-plot {
+  height: clamp(460px, calc(100vh - 260px), 960px);
+}
+.dashboard[data-theme='dark'] .plot-panel.expanded {
+  box-shadow:
+    0 0 0 100vmax rgba(4, 9, 11, 0.68),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+@media (max-width: 700px) {
+  .plot-expand-label {
+    display: none;
+  }
+  .plot-panel.expanded {
+    inset: 8px;
+  }
 }

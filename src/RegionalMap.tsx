@@ -210,7 +210,10 @@ export default function RegionalMap({
     ringLayer.current = L.layerGroup().addTo(m);
     pinLayer.current = L.layerGroup().addTo(m);
     map.current = m;
+    const ro = new ResizeObserver(() => m.invalidateSize());
+    ro.observe(host.current);
     return () => {
+      ro.disconnect();
       m.remove();
       map.current = null;
       if (imageUrl.current) URL.revokeObjectURL(imageUrl.current);

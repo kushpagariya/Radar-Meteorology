@@ -58,7 +58,7 @@ export function CrossSection({
     16,
     Math.max(4, Math.ceil(Math.max(...sweeps.map((s) => beamHeight(range, s.elevation + beamwidth / 2))))),
   );
-  const pad = { l: 52, r: 18, t: 18, b: 64 };
+  const pad = { l: 52, r: 18, t: 18, b: 58 };
 
   useEffect(() => {
     const canvas = ref.current;
@@ -239,7 +239,7 @@ export function TimeSeries({
   onSelect?: (i: number) => void;
 }) {
   const W = 320,
-    H = 140,
+    H = 176,
     pad = { l: 34, r: 22, t: 12, b: 24 };
   const vals = points.map((p) => p.value).filter((v): v is number => v !== null);
   const hi = Math.max(10, Math.ceil((Math.max(...vals, 0) + 2) / 10) * 10);
@@ -332,7 +332,7 @@ export function Histogram({
   label?: string;
 }) {
   const W = 320,
-    H = 140,
+    H = 176,
     pad = { l: 8, r: 8, t: 10, b: 24 };
   const top = Math.max(1, ...bins.map((b) => b.count));
   const bw = (W - pad.l - pad.r) / bins.length;
@@ -437,7 +437,7 @@ export function QvpChart({
     return Math.min(16, Math.ceil(highest / 2) * 2);
   }, [qvp]);
 
-  const pad = { l: 54, r: 20, t: 18, b: 64 };
+  const pad = { l: 54, r: 20, t: 18, b: 58 };
   const ms = useMemo(() => qvp.times.map((t) => Date.parse(t)), [qvp.times]);
   const dayStart = useMemo(() => {
     if (qvp.date) return Date.parse(`${qvp.date}T00:00:00Z`);

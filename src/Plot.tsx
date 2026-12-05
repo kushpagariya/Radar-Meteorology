@@ -95,7 +95,7 @@ export default function Plot({
       ctx.scale(dpr, dpr);
       const cx = w / 2 + pan.x,
         cy = h / 2 + pan.y,
-        radius = Math.min(w, h) * 0.44 * zoom,
+        radius = Math.min(w, h) * 0.445 * zoom,
         scale = radius / range;
       const km = (east: number, north: number) => [cx + east * scale, cy - north * scale] as const;
       ctx.fillStyle = dark ? (map ? '#0c181d' : '#0b1519') : map ? '#edf0e9' : '#f8faf8';
@@ -274,7 +274,7 @@ export default function Plot({
       x = e.clientX - box.left - box.width / 2 - pan.x,
       y = e.clientY - box.top - box.height / 2 - pan.y;
     return {
-      range: (Math.hypot(x, y) / (Math.min(box.width, box.height) * 0.44 * zoom)) * range,
+      range: (Math.hypot(x, y) / (Math.min(box.width, box.height) * 0.445 * zoom)) * range,
       az: ((Math.atan2(x, -y) * 180) / Math.PI + 360) % 360,
     };
   }
@@ -284,7 +284,7 @@ export default function Plot({
       const dx = e.clientX - drag.current.x,
         dy = e.clientY - drag.current.y;
       if (Math.hypot(dx, dy) > 4) drag.current.moved = true;
-      if (map && drag.current.moved) {
+      if ((map || zoom !== 1) && drag.current.moved) {
         setPan({ x: drag.current.px + dx, y: drag.current.py + dy });
         return;
       }
@@ -360,32 +360,47 @@ export default function Plot({
         onBlur={() => {
           if (keyboardProbe.current) setProbe(null);
         }}
-        style={{ cursor: map ? 'grab' : onPin ? 'crosshair' : undefined }}
+        style={{ cursor: map || zoom !== 1 ? 'grab' : onPin ? 'crosshair' : undefined }}
       />
       {!compact && map && (
-        <>
-          <span className="map-qualifier">Schematic regional context · approximate places</span>
-          <div className="map-zoom">
-            <button aria-label="Zoom in on radar map" onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
-              +
-            </button>
-            <button
-              aria-label="Zoom out on radar map"
-              onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}
-            >
-              −
-            </button>
-            <button
-              aria-label="Reset map view"
-              onClick={() => {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-              }}
-            >
-              <RotateCcw size={14} />
-            </button>
-          </div>
-        </>
+        <span className="map-qualifier">Schematic regional context · approximate places</span>
+      )}
+      {!compact && (
+        <div className="map-zoom">
+          <button
+            type="button"
+            title="Zoom in"
+            aria-label={map ? 'Zoom in on radar map' : 'Zoom in on radar plot'}
+            onClick={() => setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            title="Zoom out"
+            aria-label={map ? 'Zoom out on radar map' : 'Zoom out on radar plot'}
+            onClick={() =>
+              setZoom((z) => {
+                const next = Math.max(0.5, +(z - 0.25).toFixed(2));
+                if (next <= 1) setPan({ x: 0, y: 0 });
+                return next;
+              })
+            }
+          >
+            −
+          </button>
+          <button
+            type="button"
+            title="Reset zoom and pan"
+            aria-label={map ? 'Reset map view' : 'Reset plot view'}
+            onClick={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+          >
+            <RotateCcw size={14} />
+          </button>
+        </div>
       )}
       {!compact && (
         <div className="plot-readout" aria-live="polite">
