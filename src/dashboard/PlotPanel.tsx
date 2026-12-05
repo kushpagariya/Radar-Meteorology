@@ -36,6 +36,7 @@ import {
   type Scan,
 } from '../data';
 import DayStrip from './DayStrip';
+import { archiveMaxzUrl, archiveSweepUrl, fetchScanCached, getCachedScan } from './scanCache';
 import { dayOf, isDay, type View, type ViewState } from './state';
 import type { Uploaded } from './useBackend';
 
@@ -142,7 +143,12 @@ type ArchiveAccum = Scan & {
 };
 
 /** Runs an async loader for the current inputs; keeps the last good result while the next one loads. */
-function useLoader<T>(enabled: boolean, key: string, load: (signal: AbortSignal) => Promise<T>) {
+function useLoader<T>(
+  enabled: boolean,
+  key: string,
+  load: (signal: AbortSignal) => Promise<T>,
+  peek?: () => T | undefined,
+) {
   const [state, setState] = useState<{ key: string; value: T | null; error: string; loading: boolean }>({
     key: '',
     value: null,
@@ -151,6 +157,11 @@ function useLoader<T>(enabled: boolean, key: string, load: (signal: AbortSignal)
   });
   useEffect(() => {
     if (!enabled) return;
+    const hit = peek?.();
+    if (hit !== undefined) {
+      setState({ key, value: hit, error: '', loading: false });
+      return;
+    }
     const controller = new AbortController();
     setState((s) => ({ ...s, loading: true, error: '' }));
     load(controller.signal)
@@ -303,24 +314,30 @@ export default function PlotPanel(props: Props) {
     () => (demo && state.view === 'section' ? DEMO_ELEVATIONS.map((e) => demoScan(state.time, e)) : NO_SCANS),
     [demo, state.view, state.time],
   );
-  const remoteSweeps = useLoader<Scan[]>(
-    !demo && state.view === 'section' && (!!day || (!!upload && !!props.sourceField)),
-    day ? `day|${day}|${state.time}|${field}` : `up|${upload?.id}|${props.sourceField}`,
-    (signal) => {
-      const urls = day
-        ? catalog!.fixed_angles.map(
-            (_, i) => `/api/archive/${day}/volumes/${state.time}/sweep?field=${field}&sweep=${i}`,
-          )
+  const sectionUrls =
+    !demo && state.view === 'section' && (!!day || (!!upload && !!props.sourceField))
+      ? day
+        ? catalog!.fixed_angles.map((_, i) => archiveSweepUrl(day, state.time, field, i))
         : Array.from(
             { length: Math.min(12, upload!.sweeps) },
             (_, i) =>
               `/api/files/${upload!.id}/scan?field=${encodeURIComponent(props.sourceField)}&sweep=${i}`,
-          );
-      return Promise.all(
-        urls.map((u) =>
-          fetchJson<Scan>(u, signal).catch((e) => (e.name === 'AbortError' ? Promise.reject(e) : null)),
+          )
+      : [];
+  const remoteSweeps = useLoader<Scan[]>(
+    sectionUrls.length > 0,
+    day ? `day|${day}|${state.time}|${field}` : `up|${upload?.id}|${props.sourceField}`,
+    (signal) =>
+      Promise.all(
+        sectionUrls.map((u) =>
+          fetchScanCached(u, signal).catch((e) => (e.name === 'AbortError' ? Promise.reject(e) : null)),
         ),
-      ).then((all) => (all.filter(Boolean) as Scan[]).sort((x, y) => x.elevation - y.elevation));
+      ).then((all) => (all.filter(Boolean) as Scan[]).sort((x, y) => x.elevation - y.elevation)),
+    () => {
+      const hits = sectionUrls.map(getCachedScan);
+      return hits.every((h): h is Scan => Boolean(h))
+        ? [...hits].sort((x, y) => x.elevation - y.elevation)
+        : undefined;
     },
   );
   const sweeps = demo ? demoSweeps : (remoteSweeps.value ?? NO_SCANS);
@@ -330,25 +347,26 @@ export default function PlotPanel(props: Props) {
   // --- Comparison ------------------------------------------------------------------------------------
   const compareTime = day ? Math.min(state.compareTime, catalog!.volumes.length - 1) : state.compareTime;
   const dualPol = kind !== 'dbz';
+  const compareLeftUrl = day
+    ? dualPol
+      ? archiveSweepUrl(day, compareTime, field, sweepIndex)
+      : `/api/archive/${day}/volumes/${compareTime}/product`
+    : '';
+  const compareRightUrl = day
+    ? dualPol
+      ? archiveSweepUrl(day, state.time, field, sweepIndex)
+      : `/api/archive/${day}/volumes/${state.time}/product`
+    : '';
   const products = useLoader<[Scan, Scan]>(
     state.view === 'compare' && !!day,
     `${day}|${compareTime}|${state.time}|${dualPol ? field : 'DBZ_PRODUCT'}|${dualPol ? sweepIndex : 0}`,
     (signal) =>
-      dualPol
-        ? Promise.all([
-            fetchJson<Scan>(
-              `/api/archive/${day}/volumes/${compareTime}/sweep?field=${field}&sweep=${sweepIndex}`,
-              signal,
-            ),
-            fetchJson<Scan>(
-              `/api/archive/${day}/volumes/${state.time}/sweep?field=${field}&sweep=${sweepIndex}`,
-              signal,
-            ),
-          ])
-        : Promise.all([
-            fetchJson<Scan>(`/api/archive/${day}/volumes/${compareTime}/product`, signal),
-            fetchJson<Scan>(`/api/archive/${day}/volumes/${state.time}/product`, signal),
-          ]),
+      Promise.all([fetchScanCached(compareLeftUrl, signal), fetchScanCached(compareRightUrl, signal)]),
+    () => {
+      const left = getCachedScan(compareLeftUrl);
+      const right = getCachedScan(compareRightUrl);
+      return left && right ? [left, right] : undefined;
+    },
   );
   const pair: [Scan, Scan] | null =
     demo && state.view === 'compare'
@@ -390,16 +408,19 @@ export default function PlotPanel(props: Props) {
   );
 
   // --- Max Z composite -------------------------------------------------------------------------------
+  const maxzUrl =
+    !demo && state.view === 'maxz' && kind === 'dbz'
+      ? day
+        ? archiveMaxzUrl(day, state.time, field)
+        : upload && props.sourceField
+          ? `/api/files/${upload.id}/maxz?field=${encodeURIComponent(props.sourceField)}`
+          : ''
+      : '';
   const maxZLoader = useLoader<Scan>(
-    !demo && state.view === 'maxz' && kind === 'dbz' && (!!day || (!!upload && !!props.sourceField)),
+    Boolean(maxzUrl),
     day ? `maxz|${day}|${state.time}|${field}` : `maxz|up|${upload?.id}|${props.sourceField}`,
-    (signal) =>
-      fetchJson<Scan>(
-        day
-          ? `/api/archive/${day}/volumes/${state.time}/maxz?field=${field}`
-          : `/api/files/${upload!.id}/maxz?field=${encodeURIComponent(props.sourceField)}`,
-        signal,
-      ),
+    (signal) => fetchScanCached(maxzUrl, signal),
+    () => (maxzUrl ? getCachedScan(maxzUrl) : undefined),
   );
   const maxzScan = demo ? (state.view === 'maxz' ? demoMaxZ(state.time) : null) : maxZLoader.value;
 

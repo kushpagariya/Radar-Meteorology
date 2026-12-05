@@ -34,9 +34,9 @@ class _LRU(OrderedDict):
 
 
 _cubes = _LRU(3)      # decoded day cubes (~60 MB each as float32)
-_raw = _LRU(6)        # raw volume bytes (5–17 MB each)
-_sweeps = _LRU(96)    # decoded display sweeps
-_maxz = _LRU(32)      # column-maximum reflectivity composites
+_raw = _LRU(12)       # raw volume bytes (5–17 MB each)
+_sweeps = _LRU(200)   # decoded display sweeps (fits a full 143-volume day without eviction)
+_maxz = _LRU(160)     # column-maximum reflectivity composites
 _qvp = _LRU(24)       # day-long Quasi-Vertical Profiles
 
 

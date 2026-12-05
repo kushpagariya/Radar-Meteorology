@@ -58,6 +58,7 @@ import {
   type ViewState,
 } from './state';
 import { clockIn, useTimeZone } from './timeZone';
+import { archiveMaxzUrl, archiveSweepUrl, clearScanCache, fetchScanCached, getCachedScan } from './scanCache';
 import { useBackend, type Uploaded } from './useBackend';
 
 const PAGES: { id: Page; label: string; icon: typeof Radar }[] = [
@@ -187,12 +188,20 @@ export default function Dashboard({ page }: { page: Page }) {
   const frames = demo ? TIMES.length : (dayCatalog?.volumes.length ?? 0);
   useEffect(() => {
     if (!playing || !frames || busy || viewBusy) return;
-    const timer = setTimeout(
-      () => setState((s) => ({ ...s, time: (s.time + 1) % frames })),
-      demo ? 1100 : 600,
-    );
+    const nextTime = (state.time + 1) % frames;
+    const nextUrl =
+      !demo && day && dayCatalog
+        ? state.view === 'maxz'
+          ? archiveMaxzUrl(day, nextTime, dayField)
+          : state.view === 'ppi' || state.view === 'map'
+            ? archiveSweepUrl(day, nextTime, dayField, sweepIndex)
+            : null
+        : null;
+    const nextCached = nextUrl ? Boolean(getCachedScan(nextUrl)) : false;
+    const delay = demo ? 900 : nextCached ? (state.view === 'map' ? 420 : 320) : 550;
+    const timer = setTimeout(() => setState((s) => ({ ...s, time: nextTime })), delay);
     return () => clearTimeout(timer);
-  }, [playing, frames, demo, busy, viewBusy, state.time]);
+  }, [playing, frames, demo, busy, viewBusy, state.time, state.view, day, dayCatalog, dayField, sweepIndex]);
 
   // Keep indices valid for the current source.
   useEffect(() => {
@@ -263,23 +272,27 @@ export default function Dashboard({ page }: { page: Page }) {
     ? null
     : day
       ? dayCatalog && state.time < dayCatalog.volumes.length
-        ? `/api/archive/${day}/volumes/${state.time}/sweep?field=${dayField}&sweep=${sweepIndex}`
+        ? archiveSweepUrl(day, state.time, dayField, sweepIndex)
         : null
       : state.sf
         ? `/api/files/${state.source}/scan?field=${encodeURIComponent(state.sf)}&sweep=${sweep}`
         : null;
   useEffect(() => {
     if (!scanUrl) return;
-    const controller = new AbortController();
     const n = ++request.current;
+    const cached = getCachedScan(scanUrl);
+    if (cached) {
+      setRealScan(cached);
+      setBusy(false);
+      const full = cached.ranges[cached.ranges.length - 1] || 80;
+      setState((s) => ({ ...s, range: s.range > full || s.range === DEMO_RANGE_KM ? full : s.range }));
+      return;
+    }
+    const controller = new AbortController();
     setBusy(true);
     // Keep the previous frame on screen during archive playback; clear it for a new file.
     if (!day) setRealScan(null);
-    fetch(scanUrl, { signal: controller.signal })
-      .then(async (r) => {
-        if (!r.ok) throw new Error((await r.json()).detail || 'Unable to read this scan.');
-        return r.json();
-      })
+    fetchScanCached(scanUrl, controller.signal)
       .then((data: Scan) => {
         if (n !== request.current) return;
         setRealScan(data);
@@ -294,6 +307,34 @@ export default function Dashboard({ page }: { page: Page }) {
       });
     return () => controller.abort();
   }, [scanUrl, day]);
+
+  // Sequential lookahead of the next 2–3 frames after the active frame settles; aborted on any navigation.
+  useEffect(() => {
+    if (demo || !day || !dayCatalog || busy) return;
+    if (state.view === 'maxz' && !playing) return;
+    if (state.view !== 'ppi' && state.view !== 'map' && state.view !== 'maxz') return;
+    const total = dayCatalog.volumes.length;
+    if (total <= 1) return;
+    const ahead = state.view === 'maxz' ? 2 : playing ? 3 : 2;
+    const targets: string[] = [];
+    for (let step = 1; step <= Math.min(ahead, total - 1); step++) {
+      const idx = (state.time + step) % total;
+      targets.push(
+        state.view === 'maxz'
+          ? archiveMaxzUrl(day, idx, dayField)
+          : archiveSweepUrl(day, idx, dayField, sweepIndex),
+      );
+    }
+    const controller = new AbortController();
+    void (async () => {
+      for (const url of targets) {
+        if (controller.signal.aborted) return;
+        if (getCachedScan(url)) continue;
+        await fetchScanCached(url, controller.signal).catch(() => undefined);
+      }
+    })();
+    return () => controller.abort();
+  }, [demo, day, dayCatalog, busy, playing, state.view, state.time, dayField, sweepIndex]);
 
   const goTo = useCallback(
     (p: Page) => {
@@ -413,6 +454,7 @@ export default function Dashboard({ page }: { page: Page }) {
       if (!r.ok) await fail(r, 'The files could not be processed.');
       const { days } = (await r.json()) as { days: { date: string; volume_count: number }[] };
       setService(true);
+      clearScanCache();
       await refreshUploads();
       const summary = days.map((d) => `${formatDay(d.date)} (${d.volume_count} volumes)`).join(', ');
       if (days.length === 1) {
@@ -487,6 +529,7 @@ export default function Dashboard({ page }: { page: Page }) {
     try {
       const r = await fetch(`/api/files/${item.id}`, { method: 'DELETE' });
       if (!r.ok && r.status !== 404) throw new Error('Could not remove this file.');
+      clearScanCache(item.id);
       setUploads((v) => v.filter((x) => x.id !== item.id));
       if (state.source === item.id) selectDemo();
       setNotice('File removed from this local session.');
