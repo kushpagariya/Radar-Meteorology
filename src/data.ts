@@ -40,6 +40,7 @@ export const DEMO_RANGE_KM = 82.5;
 /** Assumed half-power beamwidth for drawing beam volumes. Not an instrument specification. */
 export const BEAMWIDTH_DEG = 1;
 
+/** 12-step scientific scale; on 0–60 dBZ, bins 9–11 (≥ 45 dBZ) render in shades of red. */
 export const PALETTE = [
   '#d7eced',
   '#80c9de',
@@ -50,9 +51,9 @@ export const PALETTE = [
   '#d4d965',
   '#f1cb54',
   '#efa348',
-  '#dc7044',
-  '#bd4246',
-  '#8d4168',
+  '#e03c31',
+  '#bd1e24',
+  '#8c1018',
 ];
 /** Diverging scale for scan differences: blue = weakening, red = strengthening. */
 export const DIVERGING = [
