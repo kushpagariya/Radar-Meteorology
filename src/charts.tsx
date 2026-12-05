@@ -3,6 +3,7 @@ import {
   BEAMWIDTH_DEG,
   beamHeight,
   colorFor,
+  dbzRedAt,
   formatDistance,
   nearestGate,
   PALETTE,
@@ -116,7 +117,7 @@ export function CrossSection({
           ctx.lineTo(X(r1) + 0.5, Y(beamHeight(r1, hi)));
           ctx.lineTo(X(r0), Y(beamHeight(r0, hi)));
           ctx.closePath();
-          ctx.fillStyle = colorFor(transform(v), min, max, palette);
+          ctx.fillStyle = colorFor(transform(v), min, max, palette, dbzRedAt(units));
           ctx.fill();
         });
         // Beam centre line and elevation label
@@ -166,7 +167,7 @@ export function CrossSection({
     observer.observe(canvas);
     draw();
     return () => observer.disconnect();
-  }, [sweeps, azimuth, range, min, max, transform, palette, topKm, pinRange, ref, beamwidth, dark]);
+  }, [sweeps, azimuth, range, min, max, transform, palette, units, topKm, pinRange, ref, beamwidth, dark]);
 
   function move(e: React.PointerEvent<HTMLCanvasElement>) {
     const box = e.currentTarget.getBoundingClientRect();
@@ -357,7 +358,7 @@ export function Histogram({
               width={bw - 2}
               height={hgt}
               rx={1.5}
-              fill={colorFor(b.from + 0.01, min, max, palette)}
+              fill={colorFor(b.from + 0.01, min, max, palette, dbzRedAt(units))}
               opacity={faded ? 0.25 : 1}
             >
               <title>
@@ -515,7 +516,7 @@ export function QvpChart({
           if (raw === null || km > topKm) return;
           const faded = threshold !== null && (absThreshold ? Math.abs(raw) : raw) < threshold;
           ctx.globalAlpha = faded ? 0.2 : 1;
-          ctx.fillStyle = colorFor(transform(raw), min, max, palette);
+          ctx.fillStyle = colorFor(transform(raw), min, max, palette, dbzRedAt(units));
           ctx.beginPath();
           ctx.arc(Xv(transform(raw)), Y(km), 3.5, 0, Math.PI * 2);
           ctx.fill();
@@ -535,7 +536,7 @@ export function QvpChart({
             const y1 = Y(Math.max(0, km - dh / 2));
             const faded = threshold !== null && (absThreshold ? Math.abs(raw) : raw) < threshold;
             ctx.globalAlpha = faded ? 0.16 : 0.96;
-            ctx.fillStyle = colorFor(transform(raw), min, max, palette);
+            ctx.fillStyle = colorFor(transform(raw), min, max, palette, dbzRedAt(units));
             ctx.fillRect(x, y0, cw + 0.5, Math.max(1, y1 - y0 + 0.5));
           });
         });
@@ -608,6 +609,7 @@ export function QvpChart({
     max,
     transform,
     palette,
+    units,
     threshold,
     absThreshold,
     currentTime,

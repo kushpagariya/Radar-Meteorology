@@ -1,8 +1,10 @@
 import {
   beamHeight,
+  dbzRedAt,
   download,
   nearestGate,
   PALETTE,
+  paletteStops,
   DIVERGING,
   VELOCITY_PALETTE,
   VERSION,
@@ -236,10 +238,13 @@ export function exportPng(ctx: ExportContext) {
   ctx2.drawImage(source, 0, 65 * k);
   const y = source.height + 85 * k;
   const palette = units.startsWith('Δ') ? DIVERGING : ctx.kind === 'vel' ? VELOCITY_PALETTE : PALETTE;
-  const bw = (output.width - 40 * k) / palette.length;
-  palette.forEach((c, i) => {
-    ctx2.fillStyle = c;
-    ctx2.fillRect(20 * k + i * bw, y, bw, 9 * k);
+  const redAt = palette === PALETTE ? dbzRedAt(units) : undefined;
+  const totalW = output.width - 40 * k;
+  paletteStops(palette, scale.min, scale.max, redAt).forEach((s) => {
+    const x0 = 20 * k + (s.fromPct / 100) * totalW;
+    const x1 = 20 * k + (s.toPct / 100) * totalW;
+    ctx2.fillStyle = s.color;
+    ctx2.fillRect(x0, y, Math.max(1, x1 - x0), 9 * k);
   });
   ctx2.fillStyle = '#496b3b';
   ctx2.font = `${11 * k}px "DM Sans", sans-serif`;
@@ -247,7 +252,12 @@ export function exportPng(ctx: ExportContext) {
     (ctx.kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum'
       ? `Z = ${state.a} R^${state.b} · `
       : '';
-  ctx2.fillText(`${scale.min} — ${scale.max} ${units} · ${zr}Source: ${scan.name}`, 20 * k, y + 28 * k);
+  const anchorNote = redAt !== undefined ? `red ≥ ${redAt} dBZ · ` : '';
+  ctx2.fillText(
+    `${scale.min} — ${scale.max} ${units} · ${anchorNote}${zr}Source: ${scan.name}`,
+    20 * k,
+    y + 28 * k,
+  );
   ctx2.fillText(`Display product · no gauge validation · ${VERSION}`, 20 * k, y + 47 * k);
   output.toBlob((blob) => {
     if (blob) download(`radar-${ctx.displayed.id}-${state.view}.png`, blob);

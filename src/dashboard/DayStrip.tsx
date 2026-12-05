@@ -1,5 +1,5 @@
 import { Play, Square } from 'lucide-react';
-import { colorFor, type ArchiveCatalog } from '../data';
+import { colorFor, DBZ_RED_AT, PALETTE, type ArchiveCatalog } from '../data';
 import { clockIn, useTimeZone } from './timeZone';
 
 const W = 1000,
@@ -53,9 +53,7 @@ export default function DayStrip({
       </button>
       <div className="day-strip-body">
         <div className="day-strip-head">
-          <strong>
-            {cur ? clockIn(tz, cur.start) : '—'}
-          </strong>
+          <strong>{cur ? clockIn(tz, cur.start) : '—'}</strong>
           <span>
             Volume {current + 1} of {vols.length} · bar height = echo area ≥ 20 dBZ
           </span>
@@ -111,7 +109,8 @@ export default function DayStrip({
               fill="url(#gap-hatch)"
             >
               <title>
-                {g.missing_volumes} missing volume(s): {clockIn(tz, g.after).slice(0, 5)}–{clockIn(tz, g.before)}
+                {g.missing_volumes} missing volume(s): {clockIn(tz, g.after).slice(0, 5)}–
+                {clockIn(tz, g.before)}
               </title>
             </rect>
           ))}
@@ -125,7 +124,9 @@ export default function DayStrip({
                 width={bw}
                 height={h}
                 rx={0.8}
-                fill={v.stats.max_dbz === null ? '#dce2dc' : colorFor(v.stats.max_dbz, 0, 60)}
+                fill={
+                  v.stats.max_dbz === null ? '#dce2dc' : colorFor(v.stats.max_dbz, 0, 60, PALETTE, DBZ_RED_AT)
+                }
                 opacity={i === current ? 1 : 0.82}
               >
                 <title>

@@ -11,7 +11,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { colorFor, download, formatDay, type ArchiveDaySummary } from '../data';
+import { colorFor, DBZ_RED_AT, download, formatDay, PALETTE, type ArchiveDaySummary } from '../data';
 import type { Uploaded } from './useBackend';
 
 export default function Library({
@@ -73,7 +73,9 @@ export default function Library({
                         <i
                           style={{
                             background:
-                              d.summary.peak_dbz === null ? '#dce2dc' : colorFor(d.summary.peak_dbz),
+                              d.summary.peak_dbz === null
+                                ? '#dce2dc'
+                                : colorFor(d.summary.peak_dbz, 0, 60, PALETTE, DBZ_RED_AT),
                           }}
                         />
                         {d.summary.peak_dbz ?? '—'} dBZ

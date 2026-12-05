@@ -18,6 +18,7 @@ import RegionalMap from '../RegionalMap';
 import { CrossSection, QvpChart } from '../charts';
 import {
   accumulate,
+  dbzRedAt,
   DEMO_ELEVATIONS,
   demoMaxZ,
   demoQvp,
@@ -182,15 +183,61 @@ export function Colorbar({
   max: number;
   palette: string[];
 }) {
-  const edges = min === -max && palette.length === 12 ? 4 : palette.length / 2;
+  const redAt = palette === PALETTE ? dbzRedAt(units) : undefined;
+  const anchored = redAt !== undefined && min < redAt && max > redAt;
+  const span = max - min;
+  const edges = anchored
+    ? ([6, 5, 4].find((e) => Number.isInteger(span / e)) ?? 4)
+    : min === -max && palette.length === 12
+      ? 4
+      : palette.length / 2;
+
+  let ticks: { value: number; pct: number; anchor?: boolean }[] = Array.from(
+    { length: edges + 1 },
+    (_, i) => ({
+      value: Number((min + (span * i) / edges).toFixed(1)),
+      pct: (i / edges) * 100,
+    }),
+  );
+
+  if (anchored && span > 0) {
+    const redPct = ((redAt - min) / span) * 100;
+    let hasAnchor = false;
+    ticks = ticks
+      .map((t) => {
+        if (Math.abs(t.value - redAt) < 1e-6) {
+          hasAnchor = true;
+          return { ...t, anchor: true };
+        }
+        return t;
+      })
+      .filter((t, i, arr) => i === 0 || i === arr.length - 1 || t.anchor || Math.abs(t.pct - redPct) >= 7.5);
+    if (!hasAnchor && redPct >= 8 && redPct <= 92) {
+      ticks.push({ value: redAt, pct: redPct, anchor: true });
+      ticks.sort((a, b) => a.pct - b.pct);
+    }
+  }
+
   return (
     <div className="colorbar-row">
       <span>{label}</span>
       <div className="colorbar-group">
-        <div className="colorbar" style={{ background: steppedGradient(palette) }} />
-        <div className="colorbar-ticks">
-          {Array.from({ length: edges + 1 }, (_, i) => (
-            <span key={i}>{Number((min + ((max - min) * i) / edges).toFixed(1))}</span>
+        <div className="colorbar" style={{ background: steppedGradient(palette, min, max, redAt) }} />
+        <div className={anchored ? 'colorbar-ticks colorbar-ticks-anchored' : 'colorbar-ticks'}>
+          {ticks.map((t) => (
+            <span
+              key={`${t.value}-${t.pct}`}
+              className={[
+                anchored && t.pct === 0 ? 'colorbar-tick-start' : '',
+                anchored && t.pct === 100 ? 'colorbar-tick-end' : '',
+                t.anchor ? 'colorbar-tick-anchor' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              style={anchored && t.pct < 100 ? { left: `${t.pct}%` } : undefined}
+            >
+              {t.value}
+            </span>
           ))}
         </div>
       </div>
@@ -918,23 +965,6 @@ export default function PlotPanel(props: Props) {
           ))}
         </div>
         <div className="plot-toolbar-right">
-          <span className="plot-tag">
-            {state.view === 'accum'
-              ? 'Accumulation'
-              : state.view === 'maxz'
-                ? 'Max Z'
-                : state.view === 'qvp'
-                  ? 'QVP'
-                  : fieldLabel}
-            <span className="plot-tag-dot" />
-            {state.view === 'section'
-              ? `${sweeps.length} sweeps`
-              : state.view === 'maxz'
-                ? `${maxzScan?.maxz?.sweeps_used ?? catalog?.fixed_angles.length ?? upload?.sweeps ?? '—'} sweeps`
-                : state.view === 'qvp'
-                  ? `${qvpData?.elevation_deg.toFixed(1) ?? '12.0'}°`
-                  : `${scan?.elevation.toFixed(1) ?? '—'}°`}
-          </span>
           {props.toolbarAction}
           <button
             type="button"

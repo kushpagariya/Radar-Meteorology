@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair } from 'lucide-react';
-import { beamHeight, colorFor, nearestGate, PALETTE, type Gate, type Scan } from './data';
+import { beamHeight, colorFor, dbzRedAt, nearestGate, PALETTE, type Gate, type Scan } from './data';
 
 /*
  * Regional map: the PPI drawn on a real basemap (Leaflet).
@@ -110,6 +110,7 @@ function drawPpi(
   palette: string[],
   threshold: number | null,
   absThreshold: boolean,
+  redAt?: number,
 ) {
   canvas.width = canvas.height = IMAGE_PX;
   const ctx = canvas.getContext('2d')!;
@@ -132,7 +133,7 @@ function drawPpi(
       ctx.arc(c, c, outer, angle - width / 2, angle + width / 2 + 0.003);
       ctx.arc(c, c, inner, angle + width / 2 + 0.003, angle - width / 2, true);
       ctx.closePath();
-      ctx.fillStyle = colorFor(transform(raw), min, max, palette);
+      ctx.fillStyle = colorFor(transform(raw), min, max, palette, redAt);
       ctx.globalAlpha = threshold !== null && (absThreshold ? Math.abs(raw) : raw) < threshold ? 0.14 : 1;
       ctx.fill();
     });
@@ -290,7 +291,7 @@ export default function RegionalMap({
     const m = map.current;
     if (!m || !Number.isFinite(lat0) || !Number.isFinite(lon0)) return;
     const c = canvas.current!;
-    drawPpi(c, scan, transform, range, min, max, palette, threshold, absThreshold);
+    drawPpi(c, scan, transform, range, min, max, palette, threshold, absThreshold, dbzRedAt(units));
     let cancelled = false;
     c.toBlob((blob) => {
       if (!blob || cancelled) return;
@@ -314,7 +315,7 @@ export default function RegionalMap({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scan, transform, range, min, max, palette, threshold, absThreshold, lat0, lon0]);
+  }, [scan, transform, range, min, max, palette, units, threshold, absThreshold, lat0, lon0]);
 
   useEffect(() => {
     radarLayer.current?.setOpacity(opacity);

@@ -40,7 +40,7 @@ export const DEMO_RANGE_KM = 82.5;
 /** Assumed half-power beamwidth for drawing beam volumes. Not an instrument specification. */
 export const BEAMWIDTH_DEG = 1;
 
-/** 12-step scientific scale; on 0–60 dBZ, bins 9–11 (≥ 45 dBZ) render in shades of red. */
+/** 12-step scientific scale; reflectivity ≥ 45 dBZ always maps to red bins 9–11. */
 export const PALETTE = [
   '#d7eced',
   '#80c9de',
@@ -84,16 +84,54 @@ export const VELOCITY_PALETTE = [
   '#752320',
 ];
 
-export function colorFor(value: number, min = 0, max = 60, palette = PALETTE) {
-  const index = Math.floor(((value - min) / (max - min)) * palette.length);
+export const DBZ_RED_AT = 45;
+export const PALETTE_RED_START = 9;
+
+export function dbzRedAt(units?: string): number | undefined {
+  return units === 'dBZ' ? DBZ_RED_AT : undefined;
+}
+
+/** Colour stops (%) aligned linearly with [min, max]; anchors reflectivity red bins at redAt (45 dBZ). */
+export function paletteStops(palette = PALETTE, min = 0, max = 60, redAt?: number) {
+  const uniform = (colors: string[], from = 0, to = 100) => {
+    const step = (to - from) / Math.max(1, colors.length);
+    return colors.map((color, i) => ({
+      color,
+      fromPct: from + i * step,
+      toPct: from + (i + 1) * step,
+    }));
+  };
+  if (redAt === undefined || palette !== PALETTE || min >= max) return uniform(palette);
+  if (min >= redAt) return uniform(palette.slice(PALETTE_RED_START));
+  if (max <= redAt) return uniform(palette.slice(0, PALETTE_RED_START));
+  const split = ((redAt - min) / (max - min)) * 100;
+  return [
+    ...uniform(palette.slice(0, PALETTE_RED_START), 0, split),
+    ...uniform(palette.slice(PALETTE_RED_START), split, 100),
+  ];
+}
+
+export function colorFor(value: number, min = 0, max = 60, palette = PALETTE, redAt?: number) {
+  if (redAt !== undefined && palette === PALETTE) {
+    if (value >= redAt) {
+      if (max <= redAt) return palette[PALETTE_RED_START];
+      const redCount = palette.length - PALETTE_RED_START;
+      const index = PALETTE_RED_START + Math.floor(((value - redAt) / (max - redAt)) * redCount);
+      return palette[Math.max(PALETTE_RED_START, Math.min(palette.length - 1, index))];
+    }
+    const lo = min < redAt ? min : 0;
+    const span = Math.max(1e-6, redAt - lo);
+    const index = Math.floor(((value - lo) / span) * PALETTE_RED_START);
+    return palette[Math.max(0, Math.min(PALETTE_RED_START - 1, index))];
+  }
+  const index = Math.floor(((value - min) / Math.max(1e-6, max - min)) * palette.length);
   return palette[Math.max(0, Math.min(palette.length - 1, index))];
 }
 
 /** CSS gradient with hard stops so the legend matches the stepped colours drawn on the plot. */
-export function steppedGradient(palette = PALETTE) {
-  const step = 100 / palette.length;
-  return `linear-gradient(to right, ${palette
-    .map((c, i) => `${c} ${(i * step).toFixed(3)}% ${((i + 1) * step).toFixed(3)}%`)
+export function steppedGradient(palette = PALETTE, min = 0, max = 60, redAt?: number) {
+  return `linear-gradient(to right, ${paletteStops(palette, min, max, redAt)
+    .map((s) => `${s.color} ${s.fromPct.toFixed(3)}% ${s.toPct.toFixed(3)}%`)
     .join(', ')})`;
 }
 

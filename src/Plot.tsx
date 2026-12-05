@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { beamHeight, colorFor, formatDistance, nearestGate, PALETTE, type Gate, type Scan } from './data';
+import {
+  beamHeight,
+  colorFor,
+  dbzRedAt,
+  formatDistance,
+  nearestGate,
+  PALETTE,
+  type Gate,
+  type Scan,
+} from './data';
 
 type Props = {
   scan: Scan;
@@ -150,7 +159,7 @@ export default function Plot({
           ctx.arc(cx, cy, outer, angle - width / 2, angle + width / 2 + 0.003);
           ctx.arc(cx, cy, inner, angle + width / 2 + 0.003, angle - width / 2, true);
           ctx.closePath();
-          ctx.fillStyle = colorFor(transform(raw), min, max, palette);
+          ctx.fillStyle = colorFor(transform(raw), min, max, palette, dbzRedAt(units));
           const faded = threshold !== null && (absThreshold ? Math.abs(raw) : raw) < threshold;
           ctx.globalAlpha = faded ? 0.14 : map ? 0.78 : 0.94;
           ctx.fill();
@@ -253,6 +262,7 @@ export default function Plot({
     scan,
     transform,
     palette,
+    units,
     range,
     min,
     max,

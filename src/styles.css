@@ -3627,3 +3627,44 @@ select:focus-visible {
     inset: 8px;
   }
 }
+
+/* Anchored colorbar ticks (reflectivity >= 45 dBZ red threshold) and responsive toolbar wrap. */
+.colorbar-ticks-anchored {
+  display: block;
+  position: relative;
+  height: 14px;
+}
+.colorbar-ticks-anchored span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  line-height: 1.2;
+}
+.colorbar-ticks-anchored span.colorbar-tick-start {
+  transform: none;
+}
+.colorbar-ticks-anchored span.colorbar-tick-end {
+  right: 0;
+  transform: none;
+}
+.colorbar-ticks-anchored span.colorbar-tick-anchor {
+  font-weight: 600;
+  color: #b42318;
+}
+.dashboard[data-theme='dark'] .colorbar-ticks-anchored span.colorbar-tick-anchor {
+  color: #f2746b;
+}
+.plot-toolbar {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.plot-toolbar-right {
+  gap: 8px;
+}
+.view-tabs {
+  flex-shrink: 0;
+}
+.view-tabs button {
+  gap: 5px;
+  padding: 6px 8px;
+}
