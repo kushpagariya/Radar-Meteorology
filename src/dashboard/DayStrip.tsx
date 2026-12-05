@@ -147,12 +147,19 @@ export default function DayStrip({
           )}
         </svg>
         <div className="day-strip-ticks" aria-hidden="true">
-          {Array.from({ length: 9 }, (_, h) => (
-            <span key={h}>{String(h * 3).padStart(2, '0')}:00</span>
-          ))}
+          {/* Ticks sit at 00, 03 … 24 UTC; in IST the same positions read 05:30, 08:30 … */}
+          {Array.from({ length: 9 }, (_, h) => {
+            const mins = h * 180 + (tz === 'IST' ? 330 : 0);
+            const hh = Math.floor(mins / 60) % 24 || (h === 8 && tz === 'UTC' ? 24 : 0);
+            return (
+              <span key={h}>
+                {String(hh).padStart(2, '0')}:{String(mins % 60).padStart(2, '0')}
+              </span>
+            );
+          })}
         </div>
       </div>
-      <span className="utc-label">UTC</span>
+      <span className="utc-label">{tz}</span>
     </div>
   );
 }

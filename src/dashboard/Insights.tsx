@@ -9,7 +9,6 @@ import {
   rainRate,
   scanStats,
   TIMES,
-  utcClock,
   valueAt,
   VELOCITY_PALETTE,
   type ArchiveCatalog,
@@ -17,6 +16,7 @@ import {
   type Scan,
 } from '../data';
 import { dayOf, isDay, type ViewState } from './state';
+import { clockIn, useTimeZone } from './timeZone';
 
 const DIST_META: Record<
   PolarKind,
@@ -66,6 +66,7 @@ export default function Insights({
   kind: PolarKind;
   catalog: ArchiveCatalog | null;
 }) {
+  const tz = useTimeZone();
   const demo = state.source === 'demo';
   const dualPol = kind !== 'dbz';
   const absThreshold = kind === 'vel';
@@ -97,7 +98,7 @@ export default function Insights({
     if (day && !dualPol) {
       if (!daySeries || daySeries.key !== pinKey) return [];
       return daySeries.dbz.map((v, i) => ({
-        label: utcClock(daySeries.times[i]),
+        label: clockIn(tz, daySeries.times[i]).slice(0, 5),
         value: v === null ? null : transform(v),
       }));
     }
@@ -106,7 +107,7 @@ export default function Insights({
       const v = valueAt(s, state.pin!);
       return { label: demo ? TIMES[i] : 'This scan', value: v === null ? null : transform(v) };
     });
-  }, [state.pin, state.elevation, scan, demo, transform, day, dualPol, daySeries, pinKey]);
+  }, [state.pin, state.elevation, scan, demo, transform, day, dualPol, daySeries, pinKey, tz]);
 
   const peakRate = !dualPol && stats ? rainRate(stats.max, state.a, state.b) : null;
   const isMaxZ = scan?.field === 'max_z' && !!scan.maxz;

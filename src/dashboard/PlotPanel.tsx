@@ -28,13 +28,13 @@ import {
   PALETTE,
   steppedGradient,
   TIMES,
-  utcClock,
   VELOCITY_PALETTE,
   type ArchiveCatalog,
   type PolarKind,
   type QvpData,
   type Scan,
 } from '../data';
+import { clockIn, useTimeZone } from './timeZone';
 import DayStrip from './DayStrip';
 import { archiveMaxzUrl, archiveSweepUrl, fetchScanCached, getCachedScan } from './scanCache';
 import { dayOf, isDay, type View, type ViewState } from './state';
@@ -65,7 +65,15 @@ export function accumScale(scan: Scan | null) {
   return { min: 0, max: steps.find((s) => s >= top * 0.9) ?? 384 };
 }
 
-type Accum = { scan: Scan; engine: 'python' | 'browser'; gaps: number; periodHours: number; label: string };
+type Accum = {
+  scan: Scan;
+  engine: 'python' | 'browser';
+  gaps: number;
+  periodHours: number;
+  label: string;
+  /** Observed window, formatted at render time so it follows the UTC/IST toggle. */
+  window?: { start: string; end: string; volumes: number };
+};
 
 function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
   return fetch(url, { signal }).then(async (r) => {
@@ -304,6 +312,7 @@ export default function PlotPanel(props: Props) {
   } = props;
   const demo = state.source === 'demo';
   const day = isDay(state.source) && catalog ? dayOf(state.source) : null;
+  const tz = useTimeZone();
   const sequence = demo || !!day;
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const available = (v: View) => sequence || (v !== 'compare' && v !== 'accum');
@@ -402,7 +411,12 @@ export default function PlotPanel(props: Props) {
             engine: 'python' as const,
             gaps: s.accumulation.excluded_gaps.length,
             periodHours: s.accumulation.period_hours,
-            label: `${utcClock(s.accumulation.start)}–${utcClock(s.accumulation.end)} UTC, ${accWindow!.end - accWindow!.start + 1} volumes`,
+            label: '',
+            window: {
+              start: s.accumulation.start,
+              end: s.accumulation.end,
+              volumes: accWindow!.end - accWindow!.start + 1,
+            },
           }))
         : demoAccumulation(state.elevation, state.a, state.b, service, signal),
   );
@@ -493,7 +507,7 @@ export default function PlotPanel(props: Props) {
           : state.field === 'reflectivity'
             ? 'Reflectivity'
             : 'Rainfall rate';
-  const timeLabel = (i: number) => (day ? `${utcClock(catalog!.volumes[i].start)} UTC` : `${TIMES[i]} UTC`);
+  const timeLabel = (i: number) => (day ? clockIn(tz, catalog!.volumes[i].start) : `${TIMES[i]} UTC`);
 
   function onTabKey(e: React.KeyboardEvent, i: number) {
     const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -904,7 +918,11 @@ export default function PlotPanel(props: Props) {
         )}
         <div className="rainfall-method">
           <strong>
-            {(acc.periodHours * 60).toFixed(0)}-minute total · {acc.label}.
+            {(acc.periodHours * 60).toFixed(0)}-minute total ·{' '}
+            {acc.window
+              ? `${clockIn(tz, acc.window.start).slice(0, 5)}–${clockIn(tz, acc.window.end)}, ${acc.window.volumes} volumes`
+              : acc.label}
+            .
           </strong>{' '}
           Trapezoidal integration of Z = {state.a} R<sup>{state.b}</sup> rates from the lowest sweep, computed{' '}
           {acc.engine === 'python'
@@ -1046,7 +1064,7 @@ export default function PlotPanel(props: Props) {
                 </button>
               ))}
             </div>
-            <span className="utc-label">UTC</span>
+            <span className="utc-label">{day ? tz : 'UTC'}</span>
           </div>
         )
       )}

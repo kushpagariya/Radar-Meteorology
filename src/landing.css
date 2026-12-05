@@ -561,8 +561,9 @@
 .lp-nav-actions {
   margin-left: auto;
 }
+/* Header (72px) + hero + footer (~81px) fill exactly one screen. */
 .lp-hero {
-  min-height: calc(100svh - 72px);
+  min-height: calc(100svh - 154px);
   display: flex;
   align-items: center;
   padding: 32px 0;
@@ -592,7 +593,7 @@
 .lp-hero .lp-stage {
   width: 100%;
   aspect-ratio: auto;
-  height: min(calc(100svh - 120px), 960px);
+  height: min(calc(100svh - 220px), 960px);
   border: 0;
   border-radius: 0;
   background: transparent;

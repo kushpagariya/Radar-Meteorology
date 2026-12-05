@@ -215,7 +215,8 @@ export function exportPng(ctx: ExportContext) {
   const { canvas: source, state, scan, units, scale } = ctx;
   if (!source) return;
   // Text and margins scale with the canvas' device-pixel ratio so captions stay readable on high-DPI screens.
-  const k = source.width / Math.max(1, source.clientWidth);
+  // Off-screen canvases (the regional map's radar layer) have no CSS size: assume an 800 px layout.
+  const k = source.width / (source.clientWidth || 800);
   const output = document.createElement('canvas');
   output.width = source.width;
   output.height = source.height + 150 * k;

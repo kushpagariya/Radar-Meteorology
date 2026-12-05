@@ -218,7 +218,7 @@ export function CrossSection({
               Azimuth {azimuth.toFixed(1)}° · {sweeps.length} sweep{sweeps.length === 1 ? '' : 's'}
             </span>
             <span>
-              4/3 Earth beam model · {beamwidth}° {beamwidth === BEAMWIDTH_DEG ? 'assumed' : 'file'} beamwidth
+              4/3 Earth beam model · {Number(beamwidth.toFixed(2))}° {beamwidth === BEAMWIDTH_DEG ? 'assumed' : 'file'} beamwidth
             </span>
           </>
         )}
