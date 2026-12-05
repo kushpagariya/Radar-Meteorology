@@ -1,8 +1,8 @@
 import { DEMO_RANGE_KM, POLAR_SCALES, polarKind, ZR_PRESETS, type Field, type Gate } from '../data';
 
 export type Page = 'workspace' | 'library' | 'methods';
-export type View = 'ppi' | 'map' | 'section' | 'maxz' | 'compare' | 'accum';
-export const VIEWS: View[] = ['ppi', 'map', 'section', 'maxz', 'compare', 'accum'];
+export type View = 'ppi' | 'map' | 'section' | 'maxz' | 'qvp' | 'compare' | 'accum';
+export const VIEWS: View[] = ['ppi', 'map', 'section', 'maxz', 'qvp', 'compare', 'accum'];
 
 export type ViewState = {
   source: string;

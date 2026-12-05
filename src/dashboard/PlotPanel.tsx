@@ -1,12 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CloudRain, GitCompare, Layers, LoaderCircle, Map, Play, Radar, Rows3, Square } from 'lucide-react';
+import {
+  Activity,
+  CloudRain,
+  GitCompare,
+  Layers,
+  LoaderCircle,
+  Map,
+  Play,
+  Radar,
+  Rows3,
+  Square,
+} from 'lucide-react';
 import Plot from '../Plot';
 import RegionalMap from '../RegionalMap';
-import { CrossSection } from '../charts';
+import { CrossSection, QvpChart } from '../charts';
 import {
   accumulate,
   DEMO_ELEVATIONS,
   demoMaxZ,
+  demoQvp,
   demoScan,
   differenceScan,
   DIVERGING,
@@ -17,6 +29,7 @@ import {
   VELOCITY_PALETTE,
   type ArchiveCatalog,
   type PolarKind,
+  type QvpData,
   type Scan,
 } from '../data';
 import DayStrip from './DayStrip';
@@ -28,6 +41,7 @@ const TABS: { id: View; label: string; icon: typeof Radar }[] = [
   { id: 'map', label: 'Regional map', icon: Map },
   { id: 'section', label: 'Cross-section', icon: Rows3 },
   { id: 'maxz', label: 'Max Z', icon: Layers },
+  { id: 'qvp', label: 'QVP', icon: Activity },
   { id: 'compare', label: 'Compare', icon: GitCompare },
   { id: 'accum', label: 'Accumulation', icon: CloudRain },
 ];
@@ -204,6 +218,7 @@ type Props = {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   /** Reports the scan actually on screen when it differs from the source scan (difference, accumulation). */
   onDisplayed: (s: Scan | null) => void;
+  onQvp?: (q: QvpData | null) => void;
   onSweeps: (s: Scan[]) => void;
   /** True while the active view is still loading; playback waits for it. */
   onBusy: (busy: boolean) => void;
@@ -339,6 +354,41 @@ export default function PlotPanel(props: Props) {
   );
   const maxzScan = demo ? (state.view === 'maxz' ? demoMaxZ(state.time) : null) : maxZLoader.value;
 
+  const defaultQvpSweep = useMemo(() => {
+    if (day && catalog?.fixed_angles.length) {
+      return catalog.fixed_angles.reduce(
+        (best, el, i) => (Math.abs(el - 12) < Math.abs(catalog.fixed_angles[best] - 12) ? i : best),
+        0,
+      );
+    }
+    return Math.max(0, (upload?.sweeps ?? 1) - 1);
+  }, [day, catalog, upload?.sweeps]);
+  const [qvpSweep, setQvpSweep] = useState<number | null>(null);
+  useEffect(() => setQvpSweep(null), [day, upload?.id]);
+  const activeQvpSweep = qvpSweep ?? defaultQvpSweep;
+
+  // --- QVP (Quasi-Vertical Profile) ------------------------------------------------------------------
+  const qvpLoader = useLoader<QvpData>(
+    !demo && state.view === 'qvp' && (!!day || (!!upload && !!props.sourceField)),
+    day
+      ? `qvp|${day}|${field}|${activeQvpSweep}`
+      : `qvp|up|${upload?.id}|${props.sourceField}|${activeQvpSweep}`,
+    (signal) =>
+      fetchJson<QvpData>(
+        day
+          ? `/api/archive/${day}/qvp?field=${field}&sweep=${activeQvpSweep}`
+          : `/api/files/${upload!.id}/qvp?field=${encodeURIComponent(props.sourceField)}&sweep=${activeQvpSweep}`,
+        signal,
+      ),
+  );
+  const qvpData = demo
+    ? state.view === 'qvp'
+      ? demoQvp(DEMO_ELEVATIONS[DEMO_ELEVATIONS.length - 1])
+      : null
+    : qvpLoader.value;
+  const { onQvp } = props;
+  useEffect(() => onQvp?.(state.view === 'qvp' ? qvpData : null), [qvpData, state.view, onQvp]);
+
   const displayed =
     state.view === 'accum'
       ? (accum.value?.scan ?? null)
@@ -381,11 +431,13 @@ export default function PlotPanel(props: Props) {
     busy ||
     (state.view === 'section' && remoteSweeps.loading && !remoteSweeps.value) ||
     (state.view === 'maxz' && kind === 'dbz' && maxZLoader.loading && !maxZLoader.value) ||
+    (state.view === 'qvp' && qvpLoader.loading && !qvpLoader.value) ||
     (state.view === 'accum' && accum.loading && !accum.value) ||
     (state.view === 'compare' && products.loading && !products.value);
   const viewBusy =
     (state.view === 'section' && remoteSweeps.loading) ||
     (state.view === 'maxz' && kind === 'dbz' && maxZLoader.loading) ||
+    (state.view === 'qvp' && qvpLoader.loading) ||
     (state.view === 'accum' && accum.loading) ||
     (state.view === 'compare' && products.loading);
   useEffect(() => onBusy(viewBusy), [viewBusy, onBusy]);
@@ -394,11 +446,13 @@ export default function PlotPanel(props: Props) {
       ? remoteSweeps.error
       : state.view === 'maxz' && kind === 'dbz'
         ? maxZLoader.error
-        : state.view === 'accum'
-          ? accum.error
-          : state.view === 'compare'
-            ? products.error
-            : '';
+        : state.view === 'qvp'
+          ? qvpLoader.error
+          : state.view === 'accum'
+            ? accum.error
+            : state.view === 'compare'
+              ? products.error
+              : '';
 
   let body: React.ReactNode;
   let legend = { label: fieldLabel, units, min: state.min, max: state.max, palette };
@@ -415,14 +469,18 @@ export default function PlotPanel(props: Props) {
               ? 'Reading every sweep in this volume'
               : state.view === 'maxz'
                 ? 'Computing column-maximum reflectivity'
-                : 'Reading the selected sweep'}
+                : state.view === 'qvp'
+                  ? 'Computing Quasi-Vertical Profile'
+                  : 'Reading the selected sweep'}
         </h3>
         <p>
           {state.view === 'accum'
             ? 'Summing rates across the scan sequence.'
             : state.view === 'maxz'
               ? 'Projecting all PPI sweeps onto a common ground-range grid.'
-              : 'Decoding radar sweep from the source volume.'}
+              : state.view === 'qvp'
+                ? 'Averaging 360° rays by height across scans (first load caches for instant replay).'
+                : 'Decoding radar sweep from the source volume.'}
         </p>
       </div>
     );
@@ -559,6 +617,69 @@ export default function PlotPanel(props: Props) {
         );
       }
     }
+  } else if (state.view === 'qvp' && qvpData) {
+    body = (
+      <QvpChart
+        qvp={qvpData}
+        min={state.min}
+        max={state.max}
+        transform={transform}
+        units={units}
+        palette={palette}
+        threshold={state.threshold}
+        absThreshold={absThreshold}
+        currentTime={state.time}
+        altitudeM={catalog?.site.altitude_m}
+        onSelectTime={(time) => set({ time })}
+        canvasRef={canvasRef}
+      />
+    );
+    const qs = qvpData.summary;
+    footnote = (
+      <>
+        <div className="view-controls">
+          <label>
+            QVP elevation
+            <select
+              value={activeQvpSweep}
+              disabled={demo}
+              onChange={(e) => setQvpSweep(Number(e.target.value))}
+            >
+              {day && catalog ? (
+                catalog.fixed_angles.map((el, i) => (
+                  <option key={i} value={i}>
+                    {el.toFixed(1)}°
+                  </option>
+                ))
+              ) : demo ? (
+                <option value={0}>{qvpData.elevation_deg.toFixed(1)}°</option>
+              ) : (
+                Array.from({ length: upload?.sweeps || 1 }, (_, i) => (
+                  <option key={i} value={i}>
+                    Sweep {i + 1}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+          <p>
+            Azimuthal mean across all rays (0.2 km height bins). High tilts (10°–20°) resolve melting layers
+            best.
+          </p>
+        </div>
+        <div className="rainfall-method">
+          <strong>
+            {qvpData.elevation_deg.toFixed(1)}° QVP · {qvpData.times.length} scan
+            {qvpData.times.length === 1 ? '' : 's'}.
+          </strong>{' '}
+          {qs.peak_value !== null &&
+            `Peak ${transform(qs.peak_value).toFixed(kind === 'kdp' ? 2 : 1)} ${units} at ${qs.peak_height_km} km. `}
+          {qs.mean_peak_height_km !== null &&
+            `Mean profile peak at ${qs.mean_peak_height_km} km${catalog ? ` (${(qs.mean_peak_height_km + catalog.site.altitude_m / 1000).toFixed(1)} km ASL)` : ''}. `}
+          {qs.max_echo_top_km !== null && `Max 10 dBZ height: ${qs.max_echo_top_km} km.`}
+        </div>
+      </>
+    );
   } else if (state.view === 'compare' && pair) {
     const shortName = kind === 'zdr' ? 'ZDR' : kind === 'kdp' ? 'KDP' : kind === 'vel' ? 'VEL' : 'DBZ';
     const productNote = day
@@ -787,13 +908,21 @@ export default function PlotPanel(props: Props) {
         </div>
         <div className="plot-toolbar-right">
           <span className="plot-tag">
-            {state.view === 'accum' ? 'Accumulation' : state.view === 'maxz' ? 'Max Z' : fieldLabel}
+            {state.view === 'accum'
+              ? 'Accumulation'
+              : state.view === 'maxz'
+                ? 'Max Z'
+                : state.view === 'qvp'
+                  ? 'QVP'
+                  : fieldLabel}
             <span className="plot-tag-dot" />
             {state.view === 'section'
               ? `${sweeps.length} sweeps`
               : state.view === 'maxz'
                 ? `${maxzScan?.maxz?.sweeps_used ?? catalog?.fixed_angles.length ?? upload?.sweeps ?? '—'} sweeps`
-                : `${scan?.elevation.toFixed(1) ?? '—'}°`}
+                : state.view === 'qvp'
+                  ? `${qvpData?.elevation_deg.toFixed(1) ?? '12.0'}°`
+                  : `${scan?.elevation.toFixed(1) ?? '—'}°`}
           </span>
           {props.toolbarAction}
         </div>

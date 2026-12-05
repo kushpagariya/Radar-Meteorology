@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from .archive import Archive
 from .pipeline import DEFAULT_OUT, ingest
-from .science import VERSION, compute_max_z, inspect_netcdf, integrate, rainfall, read_scan
+from .science import VERSION, compute_max_z, compute_qvp_single, inspect_netcdf, integrate, rainfall, read_scan
 
 MAX_FILE = 64 * 1024 * 1024
 MAX_SESSION = 384 * 1024 * 1024
@@ -154,6 +154,23 @@ def get_max_z(file_id: str, field: str):
     return {**result, 'id': f'{file_id}-maxz', 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}
 
 
+@app.get('/api/files/{file_id}/qvp')
+def get_qvp(file_id: str, field: str, sweep: int = Query(0, ge=0, le=31)):
+    with netcdf_lock:
+        record = records.get(file_id)
+        if not record:
+            raise HTTPException(404, 'File not found in this local session. Import it again.')
+        if field not in [f['name'] for f in record['fields']]:
+            raise HTTPException(422, 'Choose a supported radar field reported by inspection.')
+        try:
+            result = compute_qvp_single(record['_path'], field, sweep)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        except Exception:
+            raise HTTPException(422, 'QVP requires a supported polar PPI sweep.')
+    return {**result, 'id': f'{file_id}-qvp-{sweep}', 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}
+
+
 @app.delete('/api/files/{file_id}')
 def delete_file(file_id: str):
     with netcdf_lock:
@@ -286,6 +303,12 @@ def archive_sweep(date: str, index: int, field: str = 'DBZ', sweep: int = Query(
 def archive_max_z(date: str, index: int, field: str = 'DBZ'):
     with netcdf_lock:
         return _archive_call(archive.max_z, date, index, field)
+
+
+@app.get('/api/archive/{date}/qvp')
+def archive_qvp(date: str, field: str = 'DBZ', sweep: int | None = Query(None, ge=0, le=31)):
+    with netcdf_lock:
+        return _archive_call(archive.qvp, date, field, sweep)
 
 
 @app.get('/api/archive/{date}/volumes/{index}/product')

@@ -585,3 +585,216 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
             },
             'processing': {'version': VERSION, 'projection': '4/3 Earth ground range', 'max_height_km': max_height_km},
         }
+
+
+def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16.0, min_ray_fraction=0.1):
+    """Compute one Quasi-Vertical Profile (azimuthally averaged vs. height) from a single PPI sweep."""
+    ke = (4.0 / 3.0) * 6371.0
+    n_h = int(round(max_height_km / height_step_km))
+    heights_km = [round((i + 0.5) * height_step_km, 2) for i in range(n_h)]
+    with open_dataset(path) as ds:
+        parts = field.split('/'); group = ds
+        for name in parts[:-1]:
+            if name not in group.groups:
+                raise ValueError('The selected field group does not exist.')
+            group = group.groups[name]
+        if parts[-1] not in group.variables:
+            raise ValueError('Select a radar field reported by file inspection.')
+        var = group.variables[parts[-1]]
+        kind_info = _field_kind(parts[-1], var)
+        if kind_info is None:
+            raise ValueError('Only reflectivity (dBZ), ZDR (dB), KDP (deg/km) and Doppler velocity (VEL, m/s) fields are supported.')
+        field_kind, field_units = kind_info
+        wrapped_u16 = _is_wrapped_u16(var)
+        var_scale = float(getattr(var, 'scale_factor', 1.0)) if wrapped_u16 else 1.0
+        var_offset = float(getattr(var, 'add_offset', 0.0)) if wrapped_u16 else 0.0
+        if wrapped_u16:
+            var.set_auto_maskandscale(False)
+
+        az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
+        range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
+        if az_var is None or range_var is None:
+            raise ValueError('This adapter needs explicit azimuth and range coordinates.')
+        if range_var.ndim != 1 or az_var.ndim not in (1, 2):
+            raise ValueError('Unsupported coordinate layout: expected 1D range and 1D/2D azimuth.')
+        n_sweeps = _sweeps(group)
+        if sweep < 0 or sweep >= n_sweeps:
+            raise ValueError('The selected sweep is outside this field’s available sweeps.')
+        mode_var = _find(group, ['sweep_mode'])
+        if mode_var is not None:
+            raw_mode = mode_var[sweep]
+            mode = raw_mode.tobytes().decode('utf-8', errors='ignore').strip('\x00 ') if hasattr(raw_mode, 'tobytes') else str(raw_mode)
+            if 'rhi' in mode.lower() or 'vertical' in mode.lower():
+                raise ValueError('QVP requires a PPI/azimuth sweep, not an RHI scan.')
+
+        start_var = _find(group, ['sweep_start_ray_index']); end_var = _find(group, ['sweep_end_ray_index'])
+        az_slice = slice(None)
+        if start_var is not None:
+            if end_var is None:
+                raise ValueError('Sweep end-ray indices are required with start-ray indices.')
+            az_slice = slice(int(start_var[sweep]), int(end_var[sweep]) + 1)
+
+        ranges_raw = np.ma.asarray(range_var[:], dtype=float)
+        if np.any(np.ma.getmaskarray(ranges_raw)):
+            raise ValueError('Range coordinates contain missing values.')
+        ranges_km = np.asarray(ranges_raw)
+        r_units = str(getattr(range_var, 'units', '')).lower().strip()
+        if r_units in ('m', 'meter', 'meters', 'metre', 'metres'):
+            ranges_km = ranges_km / 1000.0
+        elif r_units not in ('km', 'kilometer', 'kilometers', 'kilometre', 'kilometres'):
+            raise ValueError('Range coordinates must declare metre or kilometre units.')
+
+        packed = var.ndim == 1 and var.dimensions[0] == 'n_points'
+        range_dim = range_var.dimensions[0]; ray_dim = az_var.dimensions[-1]
+        if packed:
+            starts = _find(group, ['ray_start_index']); counts = _find(group, ['ray_n_gates'])
+            if starts is None or counts is None or az_var.ndim != 1:
+                raise ValueError('Packed polar scans require ray start indices and gate counts.')
+            selected_rays = np.arange(len(az_var))[az_slice]
+            s_arr = np.asarray(starts[az_slice], dtype=int)
+            c_arr = np.asarray(counts[az_slice], dtype=int)
+            max_c = int(c_arr.max()) if len(c_arr) else 0
+            data = np.ma.masked_all((len(selected_rays), max_c), dtype=float)
+            if max_c > 0:
+                lo = int(s_arr.min()); hi = int((s_arr + c_arr).max())
+                flat = _decode_slice(var, slice(lo, hi), wrapped_u16, var_scale, var_offset)
+                for row, (si, ci) in enumerate(zip(s_arr, c_arr)):
+                    if ci > 0:
+                        data[row, :ci] = flat[si - lo:si - lo + ci]
+        else:
+            index, remaining = [], []
+            for dim, length in zip(var.dimensions, var.shape):
+                if dim == range_dim:
+                    index.append(slice(None)); remaining.append(dim)
+                elif dim == ray_dim:
+                    index.append(az_slice); remaining.append(dim)
+                elif az_var.ndim == 2 and dim == az_var.dimensions[0]:
+                    index.append(sweep)
+                elif length == 1:
+                    index.append(0)
+                else:
+                    raise ValueError(f'Unsupported additional dimension {dim}; an explicit adapter is required.')
+            data = np.ma.asarray(_decode_slice(var, tuple(index), wrapped_u16, var_scale, var_offset), dtype=float)
+            if data.ndim != 2:
+                raise ValueError('The selected field is not a two-dimensional polar sweep.')
+            if remaining.index(ray_dim) != 0:
+                data = data.T
+
+        el_var = _find(group, ['elevation', 'fixed_angle', 'radialElev'])
+        el_deg = 0.0
+        if el_var is not None:
+            ev = np.ma.asarray(el_var[sweep] if el_var.ndim == 2 else el_var[sweep:sweep + 1] if el_var.size == n_sweeps else el_var[az_slice])
+            el_deg = float(np.ma.median(ev))
+
+        timestamp = str(getattr(ds, 'time_coverage_start', 'Not provided'))
+        time_var = _find(group, ['time'])
+        if time_var is not None and hasattr(time_var, 'units') and 'since' in time_var.units:
+            from netCDF4 import num2date
+            try:
+                value = time_var[int(az_slice.start or 0)] if time_var.ndim else time_var[()]
+                timestamp = num2date(value, time_var.units, calendar=getattr(time_var, 'calendar', 'standard')).isoformat() + 'Z'
+            except (ValueError, IndexError, TypeError):
+                pass
+
+    vals = np.ma.filled(data, np.nan).astype(float)
+    if field_kind == 'zdr':
+        vals[(vals < -20) | (vals > 20)] = np.nan
+    elif field_kind == 'kdp':
+        vals[(vals < -20) | (vals > 40)] = np.nan
+    elif field_kind == 'vel':
+        vals[(vals < -100) | (vals > 100)] = np.nan
+    else:
+        vals[(vals < -80) | (vals > 100)] = np.nan
+
+    total_rays = vals.shape[0]
+    min_rays = max(2 if total_rays < 20 else 18, min(total_rays, math.ceil(min_ray_fraction * total_rays)))
+    rn = ranges_km[:vals.shape[1]]
+    el_rad = math.radians(el_deg)
+    heights = np.sqrt(rn ** 2 + ke ** 2 + 2.0 * rn * ke * math.sin(el_rad)) - ke
+    bi = np.floor(heights / height_step_km).astype(int)
+    avg_vals = vals if field_kind != 'reflectivity' else (10.0 ** (vals / 10.0))
+
+    prof = [None] * n_h
+    ray_counts = [0] * n_h
+    for k in range(n_h):
+        cols = bi == k
+        if not np.any(cols):
+            continue
+        sub = avg_vals[:, cols]
+        ray_ok = np.sum(np.isfinite(sub), axis=1) > 0
+        n_ok = int(np.sum(ray_ok))
+        ray_counts[k] = n_ok
+        if n_ok < min_rays:
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            m = float(np.nanmean(sub))
+        if field_kind == 'reflectivity':
+            if not math.isfinite(m) or m <= 0:
+                continue
+            m = 10.0 * math.log10(m)
+        if math.isfinite(m):
+            prof[k] = round(m, 2)
+
+    return {
+        'heights_km': heights_km, 'values': prof, 'counts': ray_counts,
+        'elevation_deg': round(el_deg, 2), 'timestamp': timestamp, 'total_rays': total_rays,
+        'kind': field_kind, 'units': field_units,
+    }
+
+
+def summarize_qvp(heights_km, matrix, kind):
+    """Compute column-averaged profile, peak value/altitude, and echo top across QVP times."""
+    n_h = len(heights_km)
+    arr = np.array([[np.nan if v is None else float(v) for v in row] for row in matrix], dtype=float)
+    mean_profile = []
+    for k in range(n_h):
+        col = arr[:, k]
+        fin = col[np.isfinite(col)]
+        if not fin.size:
+            mean_profile.append(None)
+        elif kind == 'reflectivity':
+            mean_profile.append(round(float(10.0 * np.log10(np.mean(10.0 ** (fin / 10.0)))), 2))
+        else:
+            mean_profile.append(round(float(np.mean(fin)), 2))
+
+    peak_val, peak_h = None, None
+    if np.isfinite(arr).any():
+        ti, hi = np.unravel_index(int(np.nanargmax(arr)), arr.shape)
+        peak_val = round(float(arr[ti, hi]), 2)
+        peak_h = heights_km[hi]
+
+    mean_peak_h = None
+    fin_mean = [(i, v) for i, v in enumerate(mean_profile) if v is not None and heights_km[i] >= 0.8]
+    if fin_mean:
+        best_i = max(fin_mean, key=lambda p: p[1])[0]
+        mean_peak_h = heights_km[best_i]
+
+    echo_top = None
+    if kind == 'reflectivity':
+        for k in range(n_h - 1, -1, -1):
+            col = arr[:, k]
+            if np.any(np.isfinite(col) & (col >= 10.0)):
+                echo_top = heights_km[k]
+                break
+
+    return mean_profile, {
+        'peak_value': peak_val,
+        'peak_height_km': peak_h,
+        'mean_peak_height_km': mean_peak_h,
+        'max_echo_top_km': echo_top,
+    }
+
+
+def compute_qvp_single(path, field, sweep=0, height_step_km=0.2, max_height_km=16.0):
+    """Single-volume QVP response for an uploaded NetCDF file."""
+    r = qvp_sweep_profile(path, field, sweep, height_step_km, max_height_km)
+    mean_profile, summary = summarize_qvp(r['heights_km'], [r['values']], r['kind'])
+    return {
+        'id': f'qvp-{field}-{sweep}', 'field': field, 'kind': r['kind'], 'units': r['units'],
+        'sweep': sweep, 'elevation_deg': r['elevation_deg'], 'synthetic': False,
+        'times': [r['timestamp']], 'heights_km': r['heights_km'],
+        'values': [r['values']], 'counts': [r['counts']], 'total_rays': r['total_rays'],
+        'mean_profile': mean_profile, 'summary': summary,
+        'source': f"Uploaded NetCDF; {r['elevation_deg']}° azimuthal average ({height_step_km} km height bins)",
+    }

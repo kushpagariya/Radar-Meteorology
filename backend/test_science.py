@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from netCDF4 import Dataset
 import numpy as np
 from .app import app
-from .science import compute_max_z, inspect_netcdf, integrate, rainfall, read_scan
+from .science import compute_max_z, compute_qvp_single, inspect_netcdf, integrate, rainfall, read_scan
 
 
 def write_fixture(path, packed=False):
@@ -149,6 +149,10 @@ class ScienceTests(unittest.TestCase):
                 self.assertEqual(maxz.json()['field'],'max_z')
                 self.assertEqual(maxz.json()['maxz']['sweeps_used'],2)
                 self.assertEqual(client.get(f'/api/files/{file_id}/maxz',params={'field':'ZDR'}).status_code,422)
+                qvp=client.get(f'/api/files/{file_id}/qvp',params={'field':'DBZH','sweep':1})
+                self.assertEqual(qvp.status_code,200,qvp.text)
+                self.assertEqual(qvp.json()['units'],'dBZ')
+                self.assertEqual(len(qvp.json()['times']),1)
                 listed=client.get('/api/files').json()
                 self.assertEqual([f['id'] for f in listed],[file_id]);self.assertNotIn('_path',listed[0])
                 self.assertEqual(client.delete(f'/api/files/{file_id}').status_code,200)
@@ -180,6 +184,27 @@ class ScienceTests(unittest.TestCase):
             ri_17=min(range(len(res['ranges'])),key=lambda i:abs(res['ranges'][i]-17.32))
             self.assertAlmostEqual(res['values'][0][ri_17],48.0,places=1)
             self.assertAlmostEqual(res['peak_elevations'][0][ri_17],30.0,places=1)
+    def test_qvp_linear_z_averaging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'qvp.nc'
+            with Dataset(path,'w') as ds:
+                ds.createDimension('time',4);ds.createDimension('range',2);ds.createDimension('sweep',1);ds.createDimension('n_points',8)
+                az=ds.createVariable('azimuth','f4',('time',));az.units='degrees';az[:]=[0,90,180,270]
+                rng=ds.createVariable('range','f4',('range',));rng.units='kilometers';rng[:]=[10,20]
+                ds.createVariable('elevation','f4',('time',))[:]=[30.0]*4
+                ds.createVariable('sweep_start_ray_index','i4',('sweep',))[:]=[0]
+                ds.createVariable('sweep_end_ray_index','i4',('sweep',))[:]=[3]
+                ds.createVariable('ray_start_index','i4',('time',))[:]=np.arange(4)*2
+                ds.createVariable('ray_n_gates','i4',('time',))[:]=2
+                dbz=ds.createVariable('DBZ','f4',('n_points',),fill_value=-9999.0);dbz.units='dBZ'
+                # Range 10 km @ 30 deg -> ~5.006 km (bin 5.0-5.2 -> idx 25). Two rays 20 dBZ, two rays 30 dBZ -> linear mean 27.4 dBZ
+                vals=np.array([[20.0,10.0],[20.0,10.0],[30.0,10.0],[30.0,10.0]],dtype='f4')
+                dbz[:]=vals.ravel()
+            res=compute_qvp_single(path,'DBZ',0)
+            hi=min(range(len(res['heights_km'])),key=lambda i:abs(res['heights_km'][i]-5.1))
+            expected=10*math.log10((10**2+10**3)/2)
+            self.assertAlmostEqual(res['values'][0][hi],expected,places=1)
+            self.assertEqual(res['counts'][0][hi],4)
     def test_fake_netcdf_rejected(self):
         with TestClient(app) as client:
             self.assertEqual(client.post('/api/files',files={'file':('fake.nc',b'not netcdf')}).status_code,415)

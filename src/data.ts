@@ -236,6 +236,91 @@ export function demoMaxZ(time: number): Scan {
   return res;
 }
 
+export type QvpData = {
+  id: string;
+  date?: string;
+  field: string;
+  kind: PolarKind;
+  units: string;
+  sweep: number;
+  elevation_deg: number;
+  synthetic: boolean;
+  times: string[];
+  heights_km: number[];
+  values: (number | null)[][];
+  counts: number[][];
+  total_rays: number;
+  mean_profile: (number | null)[];
+  summary: {
+    peak_value: number | null;
+    peak_height_km: number | null;
+    mean_peak_height_km: number | null;
+    max_echo_top_km: number | null;
+  };
+  source: string;
+};
+
+export function demoQvp(elevation = 3.5): QvpData {
+  const scans = TIMES.map((_, i) => demoScan(i, elevation));
+  const step = 0.25;
+  const heights_km = Array.from({ length: 24 }, (_, i) => Number(((i + 0.5) * step).toFixed(2)));
+  const values = scans.map((s) =>
+    heights_km.map((h) => {
+      const cols: number[] = [];
+      s.ranges.forEach((r, ri) => {
+        if (Math.abs(beamHeight(r, s.elevation) - h) <= step / 2) {
+          s.values.forEach((row) => {
+            const v = row[ri];
+            if (v !== null) cols.push(Math.pow(10, v / 10));
+          });
+        }
+      });
+      if (!cols.length) return null;
+      const meanZ = cols.reduce((a, b) => a + b, 0) / cols.length;
+      return Number((10 * Math.log10(meanZ)).toFixed(2));
+    }),
+  );
+  const counts = values.map((row) => row.map((v) => (v === null ? 0 : scans[0].azimuths.length)));
+  const mean_profile = heights_km.map((_, hi) => {
+    const fin = values.map((r) => r[hi]).filter((v): v is number => v !== null);
+    if (!fin.length) return null;
+    const meanZ = fin.reduce((a, v) => a + Math.pow(10, v / 10), 0) / fin.length;
+    return Number((10 * Math.log10(meanZ)).toFixed(2));
+  });
+  let peakVal = -Infinity,
+    peakH: number | null = null;
+  values.forEach((row) =>
+    row.forEach((v, hi) => {
+      if (v !== null && v > peakVal) {
+        peakVal = v;
+        peakH = heights_km[hi];
+      }
+    }),
+  );
+  return {
+    id: `demo-qvp-${elevation}`,
+    field: 'DBZ',
+    kind: 'dbz',
+    units: 'dBZ',
+    sweep: DEMO_ELEVATIONS.indexOf(elevation),
+    elevation_deg: elevation,
+    synthetic: true,
+    times: scans.map((s) => s.timestamp),
+    heights_km,
+    values,
+    counts,
+    total_rays: scans[0].azimuths.length,
+    mean_profile,
+    summary: {
+      peak_value: Number.isFinite(peakVal) ? peakVal : null,
+      peak_height_km: peakH,
+      mean_peak_height_km: peakH,
+      max_echo_top_km: null,
+    },
+    source: `Deterministic synthetic ${elevation.toFixed(1)}° azimuthal average`,
+  };
+}
+
 export function download(name: string, data: string | Blob, type = 'application/json') {
   const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type }));
   const a = document.createElement('a');

@@ -189,7 +189,9 @@ export default function ControlPanel({
         Elevation angle
         <select
           value={state.elevation}
-          disabled={(!demo && !day) || state.view === 'section' || state.view === 'maxz'}
+          disabled={
+            (!demo && !day) || state.view === 'section' || state.view === 'maxz' || state.view === 'qvp'
+          }
           onChange={(e) => set({ elevation: Number(e.target.value) })}
         >
           {day ? (

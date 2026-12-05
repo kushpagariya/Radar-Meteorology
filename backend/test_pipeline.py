@@ -132,6 +132,10 @@ class PipelineTests(unittest.TestCase):
                 r = client.get('/api/archive/2025-09-15/accumulation', params={'a': 250, 'b': 1.2})
                 self.assertEqual(r.status_code, 200); self.assertEqual(r.json()['accumulation']['a'], 250)
                 self.assertEqual(client.get('/api/archive/2025-09-15/volumes/0/sweep', params={'field': 'WIDTH'}).status_code, 422)
+                qvp_r = client.get('/api/archive/2025-09-15/qvp', params={'field': 'DBZ', 'sweep': 0})
+                self.assertEqual(qvp_r.status_code, 200, qvp_r.text)
+                self.assertEqual(len(qvp_r.json()['times']), 3)
+                self.assertEqual(qvp_r.json()['units'], 'dBZ')
         finally:
             app_module.archive = original
 

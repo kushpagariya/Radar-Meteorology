@@ -30,6 +30,7 @@ import {
   rainRate,
   TIMES,
   type ArchiveCatalog,
+  type QvpData,
   type Scan,
 } from '../data';
 import ControlPanel from './ControlPanel';
@@ -128,6 +129,7 @@ export default function Dashboard({ page }: { page: Page }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [override, setOverride] = useState<Scan | null>(null);
+  const [qvpData, setQvpData] = useState<QvpData | null>(null);
   const [viewBusy, setViewBusy] = useState(false);
   const [sweeps, setSweeps] = useState<Scan[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null),
@@ -513,6 +515,7 @@ export default function Dashboard({ page }: { page: Page }) {
       state,
       scan,
       displayed,
+      qvp: qvpData,
       sweeps,
       transform,
       kind,
@@ -815,6 +818,7 @@ export default function Dashboard({ page }: { page: Page }) {
                   onMethods={() => goTo('methods')}
                   canvasRef={canvas}
                   onDisplayed={setOverride}
+                  onQvp={setQvpData}
                   onBusy={setViewBusy}
                   onSweeps={setSweeps}
                   toolbarAction={
@@ -854,7 +858,9 @@ export default function Dashboard({ page }: { page: Page }) {
                     ? 'Cross-sections join separate sweeps; gaps between beams are not interpolated. '
                     : state.view === 'maxz'
                       ? 'Max Z projects all PPI sweeps onto ground range (4/3 Earth model); gaps between high-tilt beams are not filled. '
-                      : 'PPI shows the selected elevation aloft; it is not a surface rainfall measurement. '}
+                      : state.view === 'qvp'
+                        ? 'QVP averages all 360° rays at each height (linear Z for reflectivity); click any time column to inspect that scan. '
+                        : 'PPI shows the selected elevation aloft; it is not a surface rainfall measurement. '}
                 <button className="text-button" onClick={() => goTo('methods')}>
                   Read methodology <ArrowRight size={12} />
                 </button>

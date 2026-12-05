@@ -7,6 +7,7 @@ import {
   VELOCITY_PALETTE,
   VERSION,
   type PolarKind,
+  type QvpData,
   type Scan,
 } from '../data';
 import type { ViewState } from './state';
@@ -16,6 +17,7 @@ type ExportContext = {
   scan: Scan;
   /** The scan actually displayed (accumulation or difference may replace the source scan). */
   displayed: Scan;
+  qvp?: QvpData | null;
   sweeps: Scan[];
   transform: (v: number) => number;
   kind: PolarKind;
@@ -29,6 +31,7 @@ const VIEW_NAMES = {
   map: 'Regional map',
   section: 'Cross-section',
   maxz: 'Max Z',
+  qvp: 'QVP',
   compare: 'Comparison',
   accum: 'Accumulation',
 };
@@ -81,6 +84,33 @@ function provenance(ctx: ExportContext) {
 }
 
 export function exportJson(ctx: ExportContext) {
+  if (ctx.state.view === 'qvp' && ctx.qvp) {
+    download(
+      `radar-${ctx.qvp.id}.json`,
+      JSON.stringify(
+        {
+          provenance: {
+            ...provenance(ctx),
+            displayed_field: 'quasi_vertical_profile',
+            qvp: {
+              elevation_deg: ctx.qvp.elevation_deg,
+              total_rays: ctx.qvp.total_rays,
+              summary: ctx.qvp.summary,
+              source: ctx.qvp.source,
+            },
+          },
+          times: ctx.qvp.times,
+          heights_km: ctx.qvp.heights_km,
+          values: ctx.qvp.values,
+          counts: ctx.qvp.counts,
+          mean_profile: ctx.qvp.mean_profile,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
   download(
     `radar-${ctx.displayed.id}.json`,
     JSON.stringify(
@@ -99,9 +129,30 @@ export function exportJson(ctx: ExportContext) {
 }
 
 export function exportCsv(ctx: ExportContext) {
-  const { state, displayed, transform, units, sweeps } = ctx;
+  const { state, displayed, transform, units, sweeps, qvp } = ctx;
   const rows: string[] = [];
   const tf = displayed === ctx.scan || state.view === 'section' ? transform : (v: number) => v;
+  if (state.view === 'qvp' && qvp) {
+    rows.push('timestamp,elevation_deg,height_km,value,units,valid_rays,total_rays');
+    qvp.times.forEach((t, ti) =>
+      qvp.heights_km.forEach((h, hi) => {
+        const v = qvp.values[ti]?.[hi];
+        rows.push(
+          [
+            `"${t}"`,
+            qvp.elevation_deg,
+            h,
+            v == null ? '' : transform(v),
+            units,
+            qvp.counts[ti]?.[hi] ?? 0,
+            qvp.total_rays,
+          ].join(','),
+        );
+      }),
+    );
+    download(`radar-${qvp.id}.csv`, rows.join('\n'), 'text/csv');
+    return;
+  }
   if (state.view === 'section') {
     rows.push('azimuth_deg,elevation_deg,range_km,beam_height_km,value,units');
     const az = state.pin?.az ?? 270;

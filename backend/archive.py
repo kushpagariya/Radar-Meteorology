@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import zipfile
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,7 +12,7 @@ from threading import RLock
 import numpy as np
 
 from .pipeline import DEFAULT_OUT, VolumeRef, accumulate, decode
-from .science import compute_max_z, read_scan
+from .science import compute_max_z, qvp_sweep_profile, read_scan, summarize_qvp
 
 _lock = RLock()
 
@@ -36,6 +37,7 @@ _cubes = _LRU(3)      # decoded day cubes (~60 MB each as float32)
 _raw = _LRU(6)        # raw volume bytes (5–17 MB each)
 _sweeps = _LRU(96)    # decoded display sweeps
 _maxz = _LRU(32)      # column-maximum reflectivity composites
+_qvp = _LRU(24)       # day-long Quasi-Vertical Profiles
 
 
 class Archive:
@@ -110,6 +112,69 @@ class Archive:
                          'source': f"{c['site']['name']} CfRadial volume {v['volume_number']}; Max Z ({field}); no attenuation correction"})
             return scan
         return _maxz.get_or((date, index, field), load)
+
+    def qvp(self, date, field='DBZ', sweep=None):
+        c = self.catalog(date, public=False)
+        angles = c['fixed_angles']
+        if sweep is None:
+            sweep = min(range(len(angles)), key=lambda i: abs(angles[i] - 12.0))
+        if not 0 <= sweep < len(angles):
+            raise ValueError('The selected sweep is outside this day’s fixed angles.')
+        if field not in c['fields']:
+            raise ValueError(f'Field {field} is not in this day’s catalog.')
+
+        def load():
+            safe_field = ''.join(ch for ch in field if ch.isalnum() or ch in ('_', '-'))
+            cache_file = self._catalog_path(date).parent / f'qvp_{safe_field}_{sweep}.json'
+            if cache_file.is_file():
+                try:
+                    return json.loads(cache_file.read_text(encoding='utf-8'))
+                except Exception:
+                    pass
+
+            times, matrix, counts = [], [], []
+            total_rays = 360
+            kind, units = 'reflectivity', 'dBZ'
+            zips = {}
+            try:
+                for v in c['volumes']:
+                    src = v['source']
+                    if src['member'] is None:
+                        raw = Path(src['path']).read_bytes()
+                    else:
+                        zf = zips.get(src['path'])
+                        if zf is None:
+                            if not Path(src['path']).is_file():
+                                raise FileNotFoundError('The original archive for this volume has moved. Re-run the pipeline ingest.')
+                            zf = zips[src['path']] = zipfile.ZipFile(src['path'])
+                        raw = zf.read(src['member'])
+                    prof = qvp_sweep_profile(raw, field, sweep)
+                    times.append(v['start'])
+                    matrix.append(prof['values'])
+                    counts.append(prof['counts'])
+                    total_rays = prof['total_rays']
+                    kind, units = prof['kind'], prof['units']
+                    heights_km = prof['heights_km']
+            finally:
+                for zf in zips.values():
+                    zf.close()
+
+            mean_profile, summary = summarize_qvp(heights_km, matrix, kind)
+            avg_note = 'linear-Z average' if kind == 'reflectivity' else 'azimuthal mean'
+            payload = {
+                'id': f'{date}-{field}-qvp-{sweep}', 'date': date, 'field': field, 'kind': kind, 'units': units,
+                'sweep': sweep, 'elevation_deg': round(float(angles[sweep]), 2), 'synthetic': False,
+                'times': times, 'heights_km': heights_km, 'values': matrix, 'counts': counts,
+                'total_rays': total_rays, 'mean_profile': mean_profile, 'summary': summary,
+                'source': f"{c['site']['name']} {angles[sweep]:.1f}° azimuthal average ({len(times)} volumes; 0.2 km vertical bins; {avg_note})",
+            }
+            try:
+                cache_file.write_text(json.dumps(payload), encoding='utf-8')
+            except OSError:
+                pass
+            return payload
+
+        return _qvp.get_or((date, field, sweep), load)
 
     def _grid_scan(self, date, values, name, field, units, timestamp, cube):
         site = self.catalog(date)['site']
