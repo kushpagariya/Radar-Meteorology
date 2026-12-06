@@ -87,7 +87,7 @@ export function readState(params: URLSearchParams): ViewState {
     view,
     rings: params.get('rings') !== '0',
     min,
-    max: num(params.get('max'), defaultMax, min + 0.5, 500),
+    max: num(params.get('max'), defaultMax, min + (kind === 'rhohv' ? 0.1 : 0.5), 500),
     zr: preset.id,
     a: preset.id === 'custom' ? num(params.get('a'), 200, 1, 2000) : preset.a,
     b: preset.id === 'custom' ? num(params.get('b'), 1.6, 0.5, 3) : preset.b,

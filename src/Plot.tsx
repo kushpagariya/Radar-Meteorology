@@ -418,7 +418,11 @@ export default function Plot({
             <>
               <span>
                 {!probe && pin ? 'Pinned · ' : ''}
-                {raw === null ? 'No data' : `${transform(raw).toFixed(1)} ${units}`}
+                {raw === null
+                  ? 'No data'
+                  : units === 'dimensionless'
+                    ? `Correlation Coefficient (ρHV): ${transform(raw).toFixed(3)}`
+                    : `${transform(raw).toFixed(units === '°/km' ? 2 : 1)} ${units}`}
               </span>
               <span>
                 {readout.az.toFixed(1)}° / {readout.range.toFixed(1)} km

@@ -52,7 +52,7 @@ export default function ControlPanel({
   const meta = POLAR_META[kind];
   const showsRain = (kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum';
   const fixedScale = state.view === 'accum' || (state.view === 'compare' && state.compareMode === 'diff');
-  const minGap = meta.decimalScale ? 0.5 : 1;
+  const minGap = meta.minGap;
   const thresholdUnit = meta.units;
   const tz = useTimeZone();
   const [resetDone, setResetDone] = useState(false);
@@ -286,7 +286,7 @@ export default function ControlPanel({
               value={state.min}
               min={meta.minLimit}
               max={state.max - minGap}
-              step={meta.decimalScale ? 0.5 : 1}
+              step={meta.scaleStep}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) set({ min: Math.min(v, state.max - minGap) });
@@ -300,7 +300,7 @@ export default function ControlPanel({
               value={state.max}
               min={state.min + minGap}
               max={kind === 'dbz' && state.field === 'rainfall' ? 500 : meta.maxLimit}
-              step={meta.decimalScale ? 0.5 : 1}
+              step={meta.scaleStep}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) set({ max: Math.max(v, state.min + minGap) });

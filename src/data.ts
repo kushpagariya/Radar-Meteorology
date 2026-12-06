@@ -562,13 +562,15 @@ export const SOURCE_FIELDS: Record<string, string> = {
   ZDR: 'ZDR · differential reflectivity',
   KDP: 'KDP – Specific Differential Phase',
   VEL: 'VEL · Doppler velocity',
+  RHOHV: 'RHOHV · Correlation Coefficient (ρHV)',
 };
 export const DBZ_FIELDS = SOURCE_FIELDS;
 export const ZDR_SCALE = { min: -3, max: 6, threshold: 1.5 };
 export const KDP_SCALE = { min: -0.5, max: 2.5, threshold: 0.5 };
 export const VEL_SCALE = { min: -20, max: 20, threshold: 10 };
+export const RHOHV_SCALE = { min: 0.0, max: 1.0, threshold: 0.9 };
 
-export type PolarKind = 'dbz' | 'zdr' | 'kdp' | 'vel';
+export type PolarKind = 'dbz' | 'zdr' | 'kdp' | 'vel' | 'rhohv';
 
 export function isZdrName(name?: string, units?: string) {
   if (units?.trim().toLowerCase() === 'db') return true;
@@ -599,10 +601,23 @@ export function isVelName(name?: string, units?: string) {
   return !!name && /\b(vel|vrad|vr|dop|doppler)\b|velocity/i.test(name);
 }
 
+export function isRhohvName(name?: string, units?: string) {
+  const u = units?.trim().toLowerCase();
+  if (u !== undefined && u !== '' && !['1', 'unitless', 'dimensionless', 'none', 'ratio'].includes(u)) {
+    return false;
+  }
+  if (!name || /sqi|hclass|clutter|width|snr|phidp/i.test(name)) return false;
+  return (
+    /^(rhohv|rho_hv|rhv|rho|cc_hv|ccor|cc)(_|$)/i.test(name.trim()) ||
+    /correlation_coefficient|cross_correlation/i.test(name)
+  );
+}
+
 export function polarKind(name?: string, units?: string): PolarKind {
   if (isZdrName(name, units)) return 'zdr';
   if (isKdpName(name, units)) return 'kdp';
   if (isVelName(name, units)) return 'vel';
+  if (isRhohvName(name, units)) return 'rhohv';
   return 'dbz';
 }
 
@@ -611,6 +626,7 @@ export const POLAR_SCALES: Record<PolarKind, { min: number; max: number; thresho
   zdr: ZDR_SCALE,
   kdp: KDP_SCALE,
   vel: VEL_SCALE,
+  rhohv: RHOHV_SCALE,
 };
 
 export type PolarFieldMeta = {
@@ -623,6 +639,8 @@ export type PolarFieldMeta = {
   diffScale: { min: number; max: number };
   decimals: number;
   decimalScale: boolean;
+  scaleStep: number;
+  minGap: number;
   minLimit: number;
   maxLimit: number;
   thresholdMin: number;
@@ -643,6 +661,8 @@ export const POLAR_META: Record<PolarKind, PolarFieldMeta> = {
     diffScale: { min: -20, max: 20 },
     decimals: 1,
     decimalScale: false,
+    scaleStep: 1,
+    minGap: 1,
     minLimit: -40,
     maxLimit: 100,
     thresholdMin: -20,
@@ -661,6 +681,8 @@ export const POLAR_META: Record<PolarKind, PolarFieldMeta> = {
     diffScale: { min: -4, max: 4 },
     decimals: 1,
     decimalScale: true,
+    scaleStep: 0.5,
+    minGap: 0.5,
     minLimit: -40,
     maxLimit: 20,
     thresholdMin: -10,
@@ -685,6 +707,8 @@ export const POLAR_META: Record<PolarKind, PolarFieldMeta> = {
     diffScale: { min: -2, max: 2 },
     decimals: 2,
     decimalScale: true,
+    scaleStep: 0.5,
+    minGap: 0.5,
     minLimit: -40,
     maxLimit: 40,
     thresholdMin: -5,
@@ -709,6 +733,8 @@ export const POLAR_META: Record<PolarKind, PolarFieldMeta> = {
     diffScale: { min: -20, max: 20 },
     decimals: 1,
     decimalScale: false,
+    scaleStep: 1,
+    minGap: 1,
     minLimit: -100,
     maxLimit: 100,
     thresholdMin: 0,
@@ -716,6 +742,32 @@ export const POLAR_META: Record<PolarKind, PolarFieldMeta> = {
     thresholdStep: 2,
     note: '< 0 inbound · > 0 outbound',
     dist: { title: 'Doppler velocity distribution', binLabel: '2 m/s bins', binSize: 2, lo: -20, hi: 20 },
+  },
+  rhohv: {
+    kind: 'rhohv',
+    shortName: 'RHOHV',
+    label: 'Correlation Coefficient (ρHV)',
+    provenanceName: 'correlation_coefficient',
+    units: 'dimensionless',
+    diffUnits: 'ΔρHV',
+    diffScale: { min: -0.5, max: 0.5 },
+    decimals: 3,
+    decimalScale: true,
+    scaleStep: 0.1,
+    minGap: 0.1,
+    minLimit: 0,
+    maxLimit: 1.05,
+    thresholdMin: 0,
+    thresholdMax: 1,
+    thresholdStep: 0.05,
+    note: 'Cross-pol coherence (0–1) · ≥ 0.95 uniform rain',
+    dist: {
+      title: 'Correlation coefficient distribution',
+      binLabel: '0.1 bins',
+      binSize: 0.1,
+      lo: 0,
+      hi: 1.0,
+    },
   },
 };
 

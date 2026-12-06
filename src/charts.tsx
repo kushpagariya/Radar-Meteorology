@@ -203,7 +203,9 @@ export function CrossSection({
           <>
             <span>
               {probe.v !== null
-                ? `${probe.v.toFixed(1)} ${units}`
+                ? units === 'dimensionless'
+                  ? `Correlation Coefficient (ρHV): ${probe.v.toFixed(3)}`
+                  : `${probe.v.toFixed(units === '°/km' ? 2 : 1)} ${units}`
                 : Number.isFinite(probe.el)
                   ? 'No echo'
                   : 'Between beams · not sampled'}

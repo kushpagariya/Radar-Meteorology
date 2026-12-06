@@ -56,6 +56,7 @@ export const DIFF_SCALE = POLAR_META.dbz.diffScale;
 export const ZDR_DIFF_SCALE = POLAR_META.zdr.diffScale;
 export const KDP_DIFF_SCALE = POLAR_META.kdp.diffScale;
 export const VEL_DIFF_SCALE = POLAR_META.vel.diffScale;
+export const RHOHV_DIFF_SCALE = POLAR_META.rhohv.diffScale;
 export const ACCUM_WINDOWS = [1, 3, 6, 24];
 
 /** Accumulation colour scale: 12 equal steps up to a round maximum that fits the data. */
@@ -210,7 +211,9 @@ export function Colorbar({
     ? ([6, 5, 4].find((e) => Number.isInteger(span / e)) ?? 4)
     : min === -max && palette.length === 12
       ? 4
-      : palette.length / 2;
+      : span > 0 && span <= 2 && Number.isInteger(span * 5)
+        ? 5
+        : palette.length / 2;
 
   let ticks: { value: number; pct: number; anchor?: boolean }[] = Array.from(
     { length: edges + 1 },

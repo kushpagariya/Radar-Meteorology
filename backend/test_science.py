@@ -42,6 +42,16 @@ def write_fixture(path, packed=False):
         phidp.units='deg';phidp[:]=90.0
         snr=ds.createVariable('SNR','f4',dims,fill_value=-9999.0)
         snr.units='dB';snr[:]=15.0
+        rho=ds.createVariable('RHOHV','i2',dims,fill_value=-32768)
+        rho.units='';rho.scale_factor=0.001;rho.add_offset=0.0
+        rho_vals=np.linspace(0.65,0.995,32).reshape(values.shape)
+        rho_masked=np.ma.masked_array(rho_vals,mask=np.zeros(rho_vals.shape,dtype=bool))
+        rho_masked.mask.flat[0]=True
+        rho[:]=rho_masked
+        sqi=ds.createVariable('SQI','i2',dims,fill_value=-32768)
+        sqi.units='';sqi.scale_factor=0.001;sqi[:]=0.8
+        hclass=ds.createVariable('HCLASS','i1',dims,fill_value=-128)
+        hclass.units='';hclass[:]=10
 
 
 class ScienceTests(unittest.TestCase):
@@ -64,10 +74,11 @@ class ScienceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'fixture.nc';write_fixture(path)
             fields={f['name']:f for f in inspect_netcdf(path)['fields']}
-            self.assertEqual(set(fields.keys()),{'DBZH','ZDR','KDP','VEL'})
+            self.assertEqual(set(fields.keys()),{'DBZH','ZDR','KDP','VEL','RHOHV'})
             self.assertEqual(fields['ZDR']['units'],'dB')
             self.assertEqual(fields['KDP']['units'],'deg/km')
             self.assertEqual(fields['VEL']['units'],'m/s')
+            self.assertEqual(fields['RHOHV']['units'],'dimensionless')
             scan=read_scan(path,'DBZH',1)
             self.assertAlmostEqual(scan['ranges'][0],.1);self.assertAlmostEqual(scan['elevation'],1.5)
             self.assertEqual(scan['values'][0],[16,17,18,19]);self.assertTrue(scan['timestamp'].startswith('2026-07-15T00:04:00'))
@@ -81,6 +92,17 @@ class ScienceTests(unittest.TestCase):
             self.assertEqual(vel_scan['units'],'m/s')
             self.assertAlmostEqual(vel_scan['nyquist_velocity'],19.97,places=2)
             self.assertAlmostEqual(vel_scan['values'][0][0],-18.0,places=4)
+            rho_scan=read_scan(path,'RHOHV',0)
+            self.assertEqual(rho_scan['units'],'dimensionless')
+            self.assertEqual(rho_scan['field_label'],'Correlation Coefficient (ρHV)')
+            self.assertEqual(rho_scan['display_range'],[0.0,1.0])
+            self.assertIsNone(rho_scan['values'][0][0])
+            self.assertAlmostEqual(rho_scan['values'][0][1],0.661,places=3)
+            self.assertEqual(rho_scan['stats']['valid_gates'],15)
+            with self.assertRaisesRegex(ValueError,'correlation coefficient'):
+                read_scan(path,'SQI',0)
+            with self.assertRaisesRegex(ValueError,'correlation coefficient'):
+                read_scan(path,'HCLASS',0)
             with self.assertRaisesRegex(ValueError,'Doppler velocity'):
                 read_scan(path,'SNR',0)
             with self.assertRaisesRegex(ValueError,'Doppler velocity'):
@@ -90,11 +112,12 @@ class ScienceTests(unittest.TestCase):
     def test_packed_ray_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'packed.nc';write_fixture(path,True)
-            self.assertEqual(len(inspect_netcdf(path)['fields']),4)
+            self.assertEqual(len(inspect_netcdf(path)['fields']),5)
             self.assertEqual(read_scan(path,'DBZH',1)['values'][0],[16,17,18,19])
             self.assertEqual(read_scan(path,'ZDR',1)['units'],'dB')
             self.assertEqual(read_scan(path,'KDP',1)['units'],'°/km')
             self.assertEqual(read_scan(path,'VEL',1)['units'],'m/s')
+            self.assertEqual(read_scan(path,'RHOHV',1)['units'],'dimensionless')
     def test_wrapped_sigmet_kdp_and_zdr_decoding(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'sigmet_kdp.nc';write_fixture(path,True)
@@ -153,6 +176,16 @@ class ScienceTests(unittest.TestCase):
                 self.assertTrue(kdp_qvp.json()['times'][0].endswith('+05:30'))
                 vel=client.get(f'/api/files/{file_id}/scan',params={'field':'VEL','sweep':0})
                 self.assertEqual(vel.status_code,200,vel.text);self.assertEqual(vel.json()['units'],'m/s')
+                rho=client.get(f'/api/files/{file_id}/scan',params={'field':'RHOHV','sweep':0})
+                self.assertEqual(rho.status_code,200,rho.text)
+                self.assertEqual(rho.json()['units'],'dimensionless')
+                self.assertEqual(rho.json()['field_label'],'Correlation Coefficient (ρHV)')
+                self.assertEqual(rho.json()['display_range'],[0.0,1.0])
+                rho_qvp=client.get(f'/api/files/{file_id}/qvp',params={'field':'RHOHV','sweep':0})
+                self.assertEqual(rho_qvp.status_code,200,rho_qvp.text)
+                self.assertEqual(rho_qvp.json()['kind'],'rhohv')
+                self.assertEqual(rho_qvp.json()['units'],'dimensionless')
+                self.assertEqual(client.get(f'/api/files/{file_id}/maxz',params={'field':'RHOHV'}).status_code,422)
                 maxz=client.get(f'/api/files/{file_id}/maxz',params={'field':'DBZH'})
                 self.assertEqual(maxz.status_code,200,maxz.text)
                 self.assertEqual(maxz.json()['field'],'max_z')
@@ -223,5 +256,24 @@ class ScienceTests(unittest.TestCase):
         self.assertEqual(format_timestamp('2025-09-15T20:15:08Z','IST'),'2025-09-16T01:45:08+05:30')
         with self.assertRaises(ValueError):
             normalize_tz('PST')
+    def test_rhohv_aliases_and_metadata_safety(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'rhohv_aliases.nc';write_fixture(path,True)
+            with Dataset(path,'a') as ds:
+                cc=ds.createVariable('CC_HV','f4',('n_points',),fill_value=-9999.0)
+                cc.units='1';cc.long_name='Cross correlation ratio';cc[:]=0.975
+                clutter=ds.createVariable('CCOR','f4',('n_points',),fill_value=-9999.0)
+                clutter.units='1';clutter.long_name='Clutter correction flag';clutter[:]=1.0
+                out_rng=ds.createVariable('RHO_HV','f4',('n_points',),fill_value=-9999.0)
+                out_rng.units='dimensionless';out_rng.valid_min=0.0;out_rng.valid_max=1.0
+                vals=np.full(32,0.95,dtype='f4');vals[0]=-0.2;vals[1]=1.5;out_rng[:]=vals
+            fields={f['name']:f for f in inspect_netcdf(path)['fields']}
+            self.assertIn('CC_HV',fields)
+            self.assertIn('RHO_HV',fields)
+            self.assertNotIn('CCOR',fields)
+            scan=read_scan(path,'RHO_HV',0)
+            self.assertIsNone(scan['values'][0][0])
+            self.assertIsNone(scan['values'][0][1])
+            self.assertAlmostEqual(scan['values'][0][2],0.95,places=3)
 
 if __name__=='__main__': unittest.main()

@@ -103,16 +103,22 @@ export default function Insights({
               ? 'Maximum ZDR'
               : kind === 'kdp'
                 ? 'Maximum KDP'
-                : kind === 'vel'
-                  ? 'Velocity range (min / max)'
-                  : isMaxZ
-                    ? 'Column max Z'
-                    : 'Maximum reflectivity'}
+                : kind === 'rhohv'
+                  ? 'ρHV range (min / max)'
+                  : kind === 'vel'
+                    ? 'Velocity range (min / max)'
+                    : isMaxZ
+                      ? 'Column max Z'
+                      : 'Maximum reflectivity'}
           </span>
           <strong>
-            {kind === 'vel' ? (
+            {kind === 'vel' || kind === 'rhohv' ? (
               <>
-                {stats ? `${stats.min.toFixed(1)} / ${stats.max > 0 ? '+' : ''}${stats.max.toFixed(1)}` : '—'}{' '}
+                {stats
+                  ? kind === 'vel'
+                    ? `${stats.min.toFixed(1)} / ${stats.max > 0 ? '+' : ''}${stats.max.toFixed(1)}`
+                    : `${stats.min.toFixed(meta.decimals)} / ${stats.max.toFixed(meta.decimals)}`
+                  : '—'}{' '}
                 <small>{meta.units}</small>
               </>
             ) : (
@@ -130,9 +136,17 @@ export default function Insights({
         </div>
         {dualPol ? (
           <div>
-            <span>{kind === 'zdr' ? 'Mean ZDR' : kind === 'kdp' ? 'Mean KDP' : 'Mean radial velocity'}</span>
+            <span>
+              {kind === 'zdr'
+                ? 'Mean ZDR'
+                : kind === 'kdp'
+                  ? 'Mean KDP'
+                  : kind === 'rhohv'
+                    ? 'Mean ρHV'
+                    : 'Mean radial velocity'}
+            </span>
             <strong>
-              {stats?.mean.toFixed(2) ?? '—'}{' '}
+              {stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : 2) ?? '—'}{' '}
               <small>
                 {meta.units} ·{' '}
                 {kind === 'vel' && scan?.nyquist_velocity
@@ -220,13 +234,15 @@ export default function Insights({
                 <p className="insight-empty">
                   {series[0]?.value == null
                     ? 'No data'
-                    : `${series[0].value.toFixed(meta.decimals)} ${units}${
-                        kind === 'vel' && series[0].value !== 0
-                          ? series[0].value < 0
-                            ? ' (inbound)'
-                            : ' (outbound)'
-                          : ''
-                      }`}{' '}
+                    : kind === 'rhohv'
+                      ? `Correlation Coefficient (ρHV): ${series[0].value.toFixed(meta.decimals)}`
+                      : `${series[0].value.toFixed(meta.decimals)} ${units}${
+                          kind === 'vel' && series[0].value !== 0
+                            ? series[0].value < 0
+                              ? ' (inbound)'
+                              : ' (outbound)'
+                            : ''
+                        }`}{' '}
                   in this sweep.{' '}
                   {day && dualPol
                     ? 'Whole-day gate time series is stored for DBZ; switch to DBZ to plot the day history.'
@@ -241,9 +257,11 @@ export default function Insights({
                 ? 'its differential reflectivity (dB)'
                 : kind === 'kdp'
                   ? 'its specific differential phase (°/km)'
-                  : kind === 'vel'
-                    ? 'its radial Doppler velocity (m/s)'
-                    : `how its ${units === 'dBZ' ? 'reflectivity' : 'rain rate'} changes through time`}
+                  : kind === 'rhohv'
+                    ? 'its correlation coefficient (ρHV)'
+                    : kind === 'vel'
+                      ? 'its radial Doppler velocity (m/s)'
+                      : `how its ${units === 'dBZ' ? 'reflectivity' : 'rain rate'} changes through time`}
               , and the cross-section will follow its azimuth.
             </p>
           )}
@@ -268,8 +286,8 @@ export default function Insights({
             <p className="insight-empty">No scan.</p>
           )}
           <p className="insight-meta">
-            Mean {stats?.mean.toFixed(dualPol ? 2 : 1) ?? '—'} {meta.units} ·{' '}
-            {stats?.coverage.toFixed(0) ?? '—'}% of gates carry echo
+            Mean {stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : dualPol ? 2 : 1) ?? '—'} {meta.units}{' '}
+            · {stats?.coverage.toFixed(0) ?? '—'}% of gates carry echo
           </p>
         </section>
       </div>

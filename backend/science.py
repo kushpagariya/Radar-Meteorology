@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 from netCDF4 import Dataset
 
-from .radar_fields import SUPPORTED_FIELDS_MESSAGE, classify_field, mask_field_outliers
+from .radar_fields import FIELD_SPECS, SUPPORTED_FIELDS_MESSAGE, classify_field, mask_field_outliers
 from .time_utils import netcdf_time_to_utc
 
 VERSION = 'radar-metrology-prototype-0.2.0'
@@ -146,7 +146,17 @@ def _decode_slice(var, key, wrapped_u16, scale, offset):
         return var[key]
     raw = np.asarray(var[key], dtype=np.int16)
     decoded = raw.astype(np.uint16).astype(np.float64) * scale + offset
-    return np.ma.masked_where(raw == 0, decoded)
+    masked = np.ma.masked_where(raw == 0, decoded)
+    vmin = getattr(var, 'valid_min', None)
+    vmax = getattr(var, 'valid_max', None)
+    vrange = getattr(var, 'valid_range', None)
+    if vrange is not None and len(vrange) == 2:
+        vmin, vmax = vrange[0], vrange[1]
+    if vmin is not None:
+        masked = np.ma.masked_where(decoded < float(vmin), masked)
+    if vmax is not None:
+        masked = np.ma.masked_where(decoded > float(vmax), masked)
+    return masked
 
 
 def _resolve_field(ds, field):
@@ -333,8 +343,9 @@ def inspect_netcdf(path):
                     and _find(group, ['ray_n_gates']) is not None
                     and var.dimensions[0] == 'n_points'
                 )
-                if _field_kind(name, var) is not None and (var.ndim >= 2 or packed):
-                    fields.append({'name': full, 'units': units, 'sweeps': _sweeps(group)})
+                kind_info = _field_kind(name, var)
+                if kind_info is not None and (var.ndim >= 2 or packed):
+                    fields.append({'name': full, 'units': units or kind_info[1], 'sweeps': _sweeps(group)})
             groups.append({
                 'path': prefix or '/',
                 'dimensions': {k: len(v) for k, v in group.dimensions.items()},
@@ -472,6 +483,8 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
                 if len(comp):
                     nyquist = round(float(np.median(comp)), 2)
 
+        spec = FIELD_SPECS[field_kind]
+        finite_vals = values[np.isfinite(values)]
         result = {
             'timestamp': timestamp,
             'synthetic': False,
@@ -482,8 +495,17 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
             'ranges': ranges_sub.tolist(),
             'values': _to_json_grid(values),
             'field': field,
+            'field_label': spec.label,
             'units': field_units,
+            'display_range': list(spec.display_range),
             'sweep': sweep,
+            'stats': {
+                'min': round(float(np.min(finite_vals)), spec.precision) if finite_vals.size else None,
+                'max': round(float(np.max(finite_vals)), spec.precision) if finite_vals.size else None,
+                'mean': round(float(np.mean(finite_vals)), spec.precision) if finite_vals.size else None,
+                'valid_gates': int(finite_vals.size),
+                'total_gates': int(values.size),
+            },
             'source': 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction',
             'processing': {
                 'version': VERSION,
@@ -763,6 +785,7 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
             ray_bin_has[:, k] = np.any(f_sub[:, cols], axis=1)
         ray_counts = ray_bin_has.sum(axis=0).astype(int).tolist()
 
+        qvp_decimals = 3 if field_kind == 'rhohv' else 2
         for k in range(n_h):
             if ray_counts[k] < min_rays or gate_counts[k] == 0:
                 continue
@@ -772,7 +795,7 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
                     continue
                 m = 10.0 * math.log10(m)
             if math.isfinite(m):
-                prof[k] = round(m, 2)
+                prof[k] = round(m, qvp_decimals)
 
     return {
         'heights_km': heights_km,
@@ -789,6 +812,7 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
 def summarize_qvp(heights_km, matrix, kind):
     """Compute column-averaged profile, peak value/altitude, and echo top across QVP times."""
     n_h = len(heights_km)
+    decimals = 3 if kind == 'rhohv' else 2
     arr = np.array([[np.nan if v is None else float(v) for v in row] for row in matrix], dtype=float)
     mean_profile = []
     for k in range(n_h):
@@ -799,12 +823,12 @@ def summarize_qvp(heights_km, matrix, kind):
         elif kind == 'reflectivity':
             mean_profile.append(round(float(10.0 * np.log10(np.mean(10.0 ** (fin / 10.0)))), 2))
         else:
-            mean_profile.append(round(float(np.mean(fin)), 2))
+            mean_profile.append(round(float(np.mean(fin)), decimals))
 
     peak_val, peak_h = None, None
     if np.isfinite(arr).any():
         ti, hi = np.unravel_index(int(np.nanargmax(arr)), arr.shape)
-        peak_val = round(float(arr[ti, hi]), 2)
+        peak_val = round(float(arr[ti, hi]), decimals)
         peak_h = heights_km[hi]
 
     mean_peak_h = None
