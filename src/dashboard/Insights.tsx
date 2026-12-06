@@ -42,11 +42,27 @@ export default function Insights({
   const absThreshold = kind === 'vel';
   const meta = POLAR_META[kind];
   const dist = meta.dist;
+  const [distScope, setDistScope] = useState<'all' | 'echo'>('all');
+  const rhoMeta = kind === 'rhohv' ? scan?.rhohv : undefined;
+  const hasEchoDist = kind === 'rhohv' && Boolean(rhoMeta?.dbz_valid);
+  const activeEchoScope = hasEchoDist && distScope === 'echo';
   const stats = useMemo(
     () => (scan ? scanStats(scan, state.threshold, absThreshold) : null),
     [scan, state.threshold, absThreshold],
   );
-  const bins = useMemo(() => (scan ? histogram(scan, dist.binSize, dist.lo, dist.hi) : []), [scan, dist]);
+  const bins = useMemo(
+    () =>
+      scan
+        ? histogram(
+            scan,
+            dist.binSize,
+            dist.lo,
+            dist.hi,
+            activeEchoScope ? (ai, ri) => scan.rhohv!.dbz_valid![ai]?.[ri] === 1 : undefined,
+          )
+        : [],
+    [scan, dist, activeEchoScope],
+  );
   const day = isDay(state.source) && catalog ? dayOf(state.source) : null;
   const [daySeries, setDaySeries] = useState<{ key: string; dbz: (number | null)[]; times: string[] } | null>(
     null,
@@ -85,10 +101,20 @@ export default function Insights({
 
   const peakRate = !dualPol && stats ? rainRate(stats.max, state.a, state.b) : null;
   const isMaxZ = scan?.field === 'max_z' && !!scan.maxz;
-  const pinIdx = state.pin && scan && isMaxZ ? nearestGate(scan, state.pin) : null;
-  const pinPeakH = pinIdx ? (scan?.peak_heights?.[pinIdx.ai]?.[pinIdx.ri] ?? null) : null;
-  const pinPeakEl = pinIdx ? (scan?.peak_elevations?.[pinIdx.ai]?.[pinIdx.ri] ?? null) : null;
+  const pinIdx = state.pin && scan ? nearestGate(scan, state.pin) : null;
+  const pinPeakH = isMaxZ && pinIdx ? (scan?.peak_heights?.[pinIdx.ai]?.[pinIdx.ri] ?? null) : null;
+  const pinPeakEl = isMaxZ && pinIdx ? (scan?.peak_elevations?.[pinIdx.ai]?.[pinIdx.ri] ?? null) : null;
   const pinVal = state.pin && scan && isMaxZ ? valueAt(scan, state.pin) : null;
+  const pinIsBgZero =
+    kind === 'rhohv' &&
+    pinIdx != null &&
+    scan?.values[pinIdx.ai]?.[pinIdx.ri] === 0 &&
+    scan.rhohv?.dbz_valid?.[pinIdx.ai]?.[pinIdx.ri] === 0;
+  const rhoAll = rhoMeta?.all;
+  const rhoEcho = rhoMeta?.dbz_echo;
+  const rho20 = rhoMeta?.dbz_20;
+  const rhoZeroPct =
+    rhoAll && rhoAll.count > 0 ? ((rhoAll.zero_count / rhoAll.count) * 100).toFixed(1) : null;
 
   return (
     <>
@@ -104,7 +130,7 @@ export default function Insights({
               : kind === 'kdp'
                 ? 'Maximum KDP'
                 : kind === 'rhohv'
-                  ? 'ρHV range (min / max)'
+                  ? 'Overall ρHV (all decoded gates)'
                   : kind === 'vel'
                     ? 'Velocity range (min / max)'
                     : isMaxZ
@@ -114,12 +140,19 @@ export default function Insights({
           <strong>
             {kind === 'vel' || kind === 'rhohv' ? (
               <>
-                {stats
-                  ? kind === 'vel'
-                    ? `${stats.min.toFixed(1)} / ${stats.max > 0 ? '+' : ''}${stats.max.toFixed(1)}`
-                    : `${stats.min.toFixed(meta.decimals)} / ${stats.max.toFixed(meta.decimals)}`
-                  : '—'}{' '}
-                <small>{meta.units}</small>
+                {kind === 'rhohv' && rhoAll
+                  ? `${rhoAll.min?.toFixed(meta.decimals) ?? '—'} – ${rhoAll.max?.toFixed(meta.decimals) ?? '—'}`
+                  : stats
+                    ? kind === 'vel'
+                      ? `${stats.min.toFixed(1)} / ${stats.max > 0 ? '+' : ''}${stats.max.toFixed(1)}`
+                      : `${stats.min.toFixed(meta.decimals)} / ${stats.max.toFixed(meta.decimals)}`
+                    : '—'}{' '}
+                <small>
+                  {meta.units}
+                  {kind === 'rhohv' && (rhoAll?.mean != null || stats)
+                    ? ` · mean ${(rhoAll?.mean ?? stats!.mean).toFixed(meta.decimals)}`
+                    : ''}
+                </small>
               </>
             ) : (
               <>
@@ -142,16 +175,26 @@ export default function Insights({
                 : kind === 'kdp'
                   ? 'Mean KDP'
                   : kind === 'rhohv'
-                    ? 'Mean ρHV'
+                    ? rhoEcho
+                      ? 'Mean ρHV (valid DBZ echoes)'
+                      : 'Overall mean ρHV (all gates)'
                     : 'Mean radial velocity'}
             </span>
             <strong>
-              {stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : 2) ?? '—'}{' '}
+              {kind === 'rhohv' && rhoEcho
+                ? `${rhoEcho.mean?.toFixed(meta.decimals) ?? '—'}`
+                : `${stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : 2) ?? '—'}`}{' '}
               <small>
                 {meta.units} ·{' '}
-                {kind === 'vel' && scan?.nyquist_velocity
-                  ? `Nyquist ±${scan.nyquist_velocity} m/s`
-                  : meta.note}
+                {kind === 'rhohv' && rhoEcho
+                  ? `med ${rhoEcho.median?.toFixed(meta.decimals) ?? '—'}${
+                      rho20?.mean != null
+                        ? ` · DBZ ≥ 20: ${rho20.mean.toFixed(meta.decimals)} (med ${rho20.median?.toFixed(meta.decimals) ?? '—'})`
+                        : ''
+                    }`
+                  : kind === 'vel' && scan?.nyquist_velocity
+                    ? `Nyquist ±${scan.nyquist_velocity} m/s`
+                    : meta.note}
               </small>
             </strong>
           </div>
@@ -181,12 +224,22 @@ export default function Insights({
           <span>
             {state.threshold !== null
               ? `${kind === 'vel' ? 'Wind area |v|' : 'Echo area'} ≥ ${state.threshold} ${meta.units}`
-              : 'Valid gates'}
+              : kind === 'rhohv'
+                ? 'Valid RHOHV gates'
+                : 'Valid gates'}
           </span>
           <strong>
             {state.threshold !== null ? (
               <>
                 {Math.round(stats?.areaKm2 ?? 0).toLocaleString()} <small>km²</small>
+              </>
+            ) : kind === 'rhohv' && rhoAll ? (
+              <>
+                {rhoAll.count.toLocaleString()}{' '}
+                <small>
+                  · {rhoAll.zero_count.toLocaleString()} zeros ({rhoZeroPct}%) ·{' '}
+                  {rhoAll.nonzero_count.toLocaleString()} &gt; 0
+                </small>
               </>
             ) : (
               (stats?.count.toLocaleString() ?? '—')
@@ -235,7 +288,7 @@ export default function Insights({
                   {series[0]?.value == null
                     ? 'No data'
                     : kind === 'rhohv'
-                      ? `Correlation Coefficient (ρHV): ${series[0].value.toFixed(meta.decimals)}`
+                      ? `Correlation Coefficient (ρHV): ${series[0].value.toFixed(meta.decimals)}${pinIsBgZero ? ' (background · no DBZ echo)' : ''}`
                       : `${series[0].value.toFixed(meta.decimals)} ${units}${
                           kind === 'vel' && series[0].value !== 0
                             ? series[0].value < 0
@@ -269,7 +322,18 @@ export default function Insights({
         <section className="insight-card" aria-labelledby="dist-title">
           <header>
             <h2 id="dist-title">{isMaxZ ? 'Column max Z distribution' : dist.title}</h2>
-            <span className="insight-meta">{dist.binLabel}</span>
+            {hasEchoDist ? (
+              <div className="segmented" role="group" aria-label="RHOHV histogram population">
+                <button aria-pressed={!activeEchoScope} onClick={() => setDistScope('all')}>
+                  All gates
+                </button>
+                <button aria-pressed={activeEchoScope} onClick={() => setDistScope('echo')}>
+                  DBZ echoes
+                </button>
+              </div>
+            ) : (
+              <span className="insight-meta">{dist.binLabel}</span>
+            )}
           </header>
           {scan ? (
             <Histogram
@@ -280,14 +344,37 @@ export default function Insights({
               min={dist.lo}
               max={kind === 'dbz' ? 60 : dist.hi}
               palette={kind === 'vel' ? VELOCITY_PALETTE : undefined}
-              label={dist.title}
+              label={
+                kind === 'rhohv'
+                  ? activeEchoScope
+                    ? `${dist.title} (valid DBZ echo gates)`
+                    : `${dist.title} (all decoded gates)`
+                  : dist.title
+              }
             />
           ) : (
             <p className="insight-empty">No scan.</p>
           )}
           <p className="insight-meta">
-            Mean {stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : dualPol ? 2 : 1) ?? '—'} {meta.units}{' '}
-            · {stats?.coverage.toFixed(0) ?? '—'}% of gates carry echo
+            {kind === 'rhohv' && rhoAll ? (
+              activeEchoScope && rhoEcho ? (
+                <>
+                  Valid {rhoMeta?.source_dbz_field ?? 'DBZ'} echo gates ({rhoEcho.count.toLocaleString()}{' '}
+                  full-sweep) · mean {rhoEcho.mean?.toFixed(meta.decimals) ?? '—'} · median{' '}
+                  {rhoEcho.median?.toFixed(meta.decimals) ?? '—'} ({dist.binLabel})
+                </>
+              ) : (
+                <>
+                  All decoded gates ({rhoAll.count.toLocaleString()} full-sweep) · overall mean{' '}
+                  {rhoAll.mean?.toFixed(meta.decimals) ?? '—'} · {rhoZeroPct}% zero/no-echo ({dist.binLabel})
+                </>
+              )
+            ) : (
+              <>
+                Mean {stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : dualPol ? 2 : 1) ?? '—'}{' '}
+                {meta.units} · {stats?.coverage.toFixed(0) ?? '—'}% of gates carry echo
+              </>
+            )}
           </p>
         </section>
       </div>

@@ -117,6 +117,7 @@ function drawPpi(
   ctx.clearRect(0, 0, IMAGE_PX, IMAGE_PX);
   const c = IMAGE_PX / 2,
     scale = c / range;
+  const dbzValidGrid = redAt === undefined ? scan.rhohv?.dbz_valid : undefined;
   for (let ai = 0; ai < scan.azimuths.length; ai++) {
     const az = scan.azimuths[ai],
       next = ai < scan.azimuths.length - 1 ? scan.azimuths[ai + 1] : az + (az - scan.azimuths[ai - 1] || 1);
@@ -125,6 +126,7 @@ function drawPpi(
     scan.ranges.forEach((r, ri) => {
       const raw = scan.values[ai]?.[ri];
       if (raw == null || r > range) return;
+      if (raw === 0 && dbzValidGrid && dbzValidGrid[ai]?.[ri] === 0) return;
       const inner = (ri ? (scan.ranges[ri - 1] + r) / 2 : Math.max(0, r - (scan.ranges[1] - r) / 2)) * scale;
       const outer =
         (ri < scan.ranges.length - 1 ? (r + scan.ranges[ri + 1]) / 2 : r + (r - scan.ranges[ri - 1]) / 2) *
@@ -412,6 +414,8 @@ export default function RegionalMap({
   const readout = probe ?? pin;
   const idx = readout ? nearestGate(scan, readout) : null;
   const raw = idx ? (scan.values[idx.ai]?.[idx.ri] ?? null) : null;
+  const isBackgroundZero =
+    units === 'dimensionless' && raw === 0 && idx != null && scan.rhohv?.dbz_valid?.[idx.ai]?.[idx.ri] === 0;
   const height = readout ? beamHeight(readout.range, scan.elevation) : null;
 
   return (
@@ -458,7 +462,7 @@ export default function RegionalMap({
               {raw === null
                 ? 'No data'
                 : units === 'dimensionless'
-                  ? `Correlation Coefficient (ρHV): ${transform(raw).toFixed(3)}`
+                  ? `Correlation Coefficient (ρHV): ${transform(raw).toFixed(3)}${isBackgroundZero ? ' (background · no DBZ echo)' : ''}`
                   : `${transform(raw).toFixed(units === '°/km' ? 2 : 1)} ${units}`}
             </span>
             <span>

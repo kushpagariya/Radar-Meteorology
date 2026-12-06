@@ -74,6 +74,15 @@ function provenance(ctx: ExportContext) {
     comparison:
       state.view === 'compare' ? { reference_time_index: state.compareTime, mode: state.compareMode } : null,
     maxz: displayed.maxz ?? undefined,
+    rhohv: displayed.rhohv
+      ? {
+          source_dbz_field: displayed.rhohv.source_dbz_field,
+          full_resolution: displayed.rhohv.full_resolution,
+          all: displayed.rhohv.all,
+          dbz_echo: displayed.rhohv.dbz_echo,
+          dbz_20: displayed.rhohv.dbz_20,
+        }
+      : undefined,
     link: window.location.href,
     software: VERSION,
     exported_at: new Date().toISOString(),

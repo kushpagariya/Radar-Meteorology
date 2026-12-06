@@ -139,6 +139,7 @@ export default function Plot({
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.clip();
+      const dbzValidGrid = units === 'dimensionless' ? scan.rhohv?.dbz_valid : undefined;
       for (let ai = 0; ai < scan.azimuths.length; ai++) {
         const az = scan.azimuths[ai],
           next =
@@ -149,6 +150,8 @@ export default function Plot({
         scan.ranges.forEach((r, ri) => {
           const raw = scan.values[ai]?.[ri];
           if (raw == null || r > range) return;
+          // Display-only mask: hide SIGMET 0.000 RHOHV background where co-located DBZ is masked.
+          if (raw === 0 && dbzValidGrid && dbzValidGrid[ai]?.[ri] === 0) return;
           const inner =
             (ri ? (scan.ranges[ri - 1] + r) / 2 : Math.max(0, r - (scan.ranges[1] - r) / 2)) * scale;
           const outer =
@@ -341,6 +344,8 @@ export default function Plot({
   const raw = idx ? (scan.values[idx.ai]?.[idx.ri] ?? null) : null;
   const peakH = idx ? (scan.peak_heights?.[idx.ai]?.[idx.ri] ?? null) : null;
   const peakEl = idx ? (scan.peak_elevations?.[idx.ai]?.[idx.ri] ?? null) : null;
+  const isBackgroundZero =
+    units === 'dimensionless' && raw === 0 && idx != null && scan.rhohv?.dbz_valid?.[idx.ai]?.[idx.ri] === 0;
   const height =
     readout && scan.field !== 'accumulation' && !scan.peak_heights
       ? beamHeight(readout.range, scan.elevation)
@@ -421,7 +426,7 @@ export default function Plot({
                 {raw === null
                   ? 'No data'
                   : units === 'dimensionless'
-                    ? `Correlation Coefficient (ρHV): ${transform(raw).toFixed(3)}`
+                    ? `Correlation Coefficient (ρHV): ${transform(raw).toFixed(3)}${isBackgroundZero ? ' (background · no DBZ echo)' : ''}`
                     : `${transform(raw).toFixed(units === '°/km' ? 2 : 1)} ${units}`}
               </span>
               <span>

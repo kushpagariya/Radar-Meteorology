@@ -275,5 +275,54 @@ class ScienceTests(unittest.TestCase):
             self.assertIsNone(scan['values'][0][0])
             self.assertIsNone(scan['values'][0][1])
             self.assertAlmostEqual(scan['values'][0][2],0.95,places=3)
+    def test_rhohv_colocated_dbz_stats_and_no_dbz_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'rho_coloc.nc'
+            with Dataset(path,'w') as ds:
+                ds.createDimension('time',4);ds.createDimension('range',4);ds.createDimension('sweep',1);ds.createDimension('n_points',16)
+                az=ds.createVariable('azimuth','f4',('time',));az.units='degrees';az[:]=[0,90,180,270]
+                rng=ds.createVariable('range','f4',('range',));rng.units='kilometers';rng[:]=[1,2,3,4]
+                ds.createVariable('elevation','f4',('time',))[:]=[0.5]*4
+                ds.createVariable('sweep_start_ray_index','i4',('sweep',))[:]=[0]
+                ds.createVariable('sweep_end_ray_index','i4',('sweep',))[:]=[3]
+                ds.createVariable('ray_start_index','i4',('time',))[:]=np.arange(4)*4
+                ds.createVariable('ray_n_gates','i4',('time',))[:]=4
+                dbz=ds.createVariable('DBZ','f4',('n_points',),fill_value=-9999.0);dbz.units='dBZ'
+                rho=ds.createVariable('RHOHV','f4',('n_points',),fill_value=-9999.0);rho.units=''
+                # 8 background zeros (DBZ masked), 2 non-zero clutter (DBZ masked), 2 weak DBZ=5 dBZ (one 0.0, one 0.8), 4 convective DBZ=30 dBZ (0.99)
+                dbz_vals=np.ma.masked_array(np.zeros((4,4),dtype='f4'),mask=np.zeros((4,4),dtype=bool))
+                dbz_vals.mask[0:2,:]=True;dbz_vals.mask[2,0:2]=True
+                dbz_vals[2,2:4]=5.0;dbz_vals[3,:]=30.0
+                dbz[:]=dbz_vals.ravel()
+                rho_vals=np.zeros((4,4),dtype='f4')
+                rho_vals[2,0:2]=0.65;rho_vals[2,2]=0.0;rho_vals[2,3]=0.80;rho_vals[3,:]=0.99
+                rho[:]=rho_vals.ravel()
+            res=read_scan(path,'RHOHV',0)
+            rm=res['rhohv']
+            self.assertEqual(rm['source_dbz_field'],'DBZ')
+            self.assertEqual(rm['all']['count'],16)
+            self.assertEqual(rm['all']['zero_count'],9)
+            self.assertEqual(rm['all']['nonzero_count'],7)
+            self.assertEqual(rm['dbz_echo']['count'],6)
+            self.assertEqual(rm['dbz_20']['count'],4)
+            self.assertAlmostEqual(rm['dbz_20']['mean'],0.99,places=3)
+            # Zero values preserved in values array
+            self.assertEqual(res['values'][0][0],0.0)
+            # Without DBZ variable, graceful fallback
+            no_dbz=Path(directory)/'rho_only.nc'
+            with Dataset(no_dbz,'w') as ds:
+                ds.createDimension('time',4);ds.createDimension('range',4);ds.createDimension('sweep',1);ds.createDimension('n_points',16)
+                az=ds.createVariable('azimuth','f4',('time',));az.units='degrees';az[:]=[0,90,180,270]
+                rng=ds.createVariable('range','f4',('range',));rng.units='kilometers';rng[:]=[1,2,3,4]
+                ds.createVariable('elevation','f4',('time',))[:]=[0.5]*4
+                ds.createVariable('sweep_start_ray_index','i4',('sweep',))[:]=[0]
+                ds.createVariable('sweep_end_ray_index','i4',('sweep',))[:]=[3]
+                ds.createVariable('ray_start_index','i4',('time',))[:]=np.arange(4)*4
+                ds.createVariable('ray_n_gates','i4',('time',))[:]=4
+                rho=ds.createVariable('RHOHV','f4',('n_points',),fill_value=-9999.0);rho.units='';rho[:]=0.5
+            res2=read_scan(no_dbz,'RHOHV',0)
+            self.assertIsNone(res2['rhohv']['source_dbz_field'])
+            self.assertIsNone(res2['rhohv']['dbz_echo'])
+            self.assertNotIn('dbz_valid',res2['rhohv'])
 
 if __name__=='__main__': unittest.main()

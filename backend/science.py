@@ -384,6 +384,60 @@ def open_dataset(source):
     return Dataset(source, 'r')
 
 
+def _find_colocated_dbz(group, packed, range_dim, ray_dim):
+    """Locate the primary filtered reflectivity variable in the same group for co-located RHOHV diagnostics."""
+    preferred = ('dbz', 'dbzh', 'dbz_h', 'dbz_f', 'cz', 'ref', 'refl')
+    candidates = []
+    for name, var in group.variables.items():
+        if _field_kind(name, var) != ('reflectivity', 'dBZ'):
+            continue
+        if packed and not (var.ndim == 1 and var.dimensions[0] == 'n_points'):
+            continue
+        if not packed and (range_dim not in var.dimensions or ray_dim not in var.dimensions or range_dim == ray_dim):
+            continue
+        lower = name.lower()
+        if lower in preferred:
+            rank = preferred.index(lower)
+        elif 'tot' not in lower and 'v' not in lower:
+            rank = len(preferred)
+        else:
+            rank = len(preferred) + 1
+        candidates.append((rank, name, var))
+    if not candidates:
+        return None, None
+    candidates.sort(key=lambda item: item[0])
+    _, name, var = candidates[0]
+    return name, var
+
+
+def _rhohv_subset_stats(arr: np.ndarray, precision: int = 3, include_zero_counts: bool = False):
+    fin = arr[np.isfinite(arr)]
+    if not fin.size:
+        if not include_zero_counts:
+            return None
+        return {
+            'count': 0,
+            'min': None,
+            'median': None,
+            'mean': None,
+            'max': None,
+            'zero_count': 0,
+            'nonzero_count': 0,
+        }
+    out = {
+        'count': int(fin.size),
+        'min': round(float(np.min(fin)), precision),
+        'median': round(float(np.median(fin)), precision),
+        'mean': round(float(np.mean(fin)), precision),
+        'max': round(float(np.max(fin)), precision),
+    }
+    if include_zero_counts:
+        zeros = int(np.sum(fin == 0.0))
+        out['zero_count'] = zeros
+        out['nonzero_count'] = int(fin.size) - zeros
+    return out
+
+
 def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
     with open_dataset(path) as ds:
         group, var, field_kind, field_units, wrapped_u16, var_scale, var_offset = _resolve_field(ds, field)
@@ -438,11 +492,59 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         ray_step = max(1, math.ceil(len(az_arr) / max_rays))
         gate_step = max(1, math.ceil(len(ranges) / max_gates))
 
-        data = _decode_sweep_data(
-            group, var, az_var, range_var, sweep, az_slice, packed, wrapped_u16, var_scale, var_offset,
-            starts=starts, counts=counts, range_native=range_native, origin=origin, spacing=spacing,
-            ray_step=ray_step, gate_step=gate_step,
-        )
+        rhohv_meta = None
+        if field_kind == 'rhohv':
+            full_data = _decode_sweep_data(
+                group, var, az_var, range_var, sweep, az_slice, packed, wrapped_u16, var_scale, var_offset,
+                starts=starts, counts=counts, range_native=range_native, origin=origin, spacing=spacing,
+                ray_step=1, gate_step=1,
+            )
+            full_vals = mask_field_outliers(np.ma.filled(full_data, np.nan), 'rhohv')
+            all_stats = _rhohv_subset_stats(full_vals, FIELD_SPECS['rhohv'].precision, include_zero_counts=True)
+
+            dbz_name, dbz_var = _find_colocated_dbz(group, packed, range_dim, ray_dim)
+            echo_stats = None
+            dbz20_stats = None
+            dbz_valid_grid = None
+            if dbz_var is not None:
+                dbz_wrapped = _is_wrapped_u16(dbz_var)
+                dbz_scale = float(getattr(dbz_var, 'scale_factor', 1.0)) if dbz_wrapped else 1.0
+                dbz_offset = float(getattr(dbz_var, 'add_offset', 0.0)) if dbz_wrapped else 0.0
+                if dbz_wrapped:
+                    dbz_var.set_auto_maskandscale(False)
+                full_dbz_data = _decode_sweep_data(
+                    group, dbz_var, az_var, range_var, sweep, az_slice, packed, dbz_wrapped, dbz_scale, dbz_offset,
+                    starts=starts, counts=counts, range_native=range_native, origin=origin, spacing=spacing,
+                    ray_step=1, gate_step=1,
+                )
+                if full_dbz_data.shape == full_vals.shape:
+                    full_dbz_vals = mask_field_outliers(np.ma.filled(full_dbz_data, np.nan), 'reflectivity')
+                    rho_fin = np.isfinite(full_vals)
+                    dbz_fin = np.isfinite(full_dbz_vals)
+                    echo_stats = _rhohv_subset_stats(full_vals[rho_fin & dbz_fin], FIELD_SPECS['rhohv'].precision)
+                    dbz20_stats = _rhohv_subset_stats(
+                        full_vals[rho_fin & dbz_fin & (full_dbz_vals >= 20.0)],
+                        FIELD_SPECS['rhohv'].precision,
+                    )
+                    dbz_valid_sub = dbz_fin[::ray_step, ::gate_step]
+                    dbz_valid_grid = dbz_valid_sub
+                else:
+                    dbz_name = None
+            rhohv_meta = {
+                'source_dbz_field': dbz_name,
+                'full_resolution': True,
+                'all': all_stats,
+                'dbz_echo': echo_stats,
+                'dbz_20': dbz20_stats,
+                '_dbz_valid_sub': dbz_valid_grid,
+            }
+            data = full_data[::ray_step, ::gate_step]
+        else:
+            data = _decode_sweep_data(
+                group, var, az_var, range_var, sweep, az_slice, packed, wrapped_u16, var_scale, var_offset,
+                starts=starts, counts=counts, range_native=range_native, origin=origin, spacing=spacing,
+                ray_step=ray_step, gate_step=gate_step,
+            )
         az = az_arr[::ray_step] % 360
         ranges_sub = ranges[::gate_step]
         if packed:
@@ -454,6 +556,10 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         az = az[order]
         data = data[order]
         values = mask_field_outliers(np.ma.filled(data, np.nan), field_kind)
+        if rhohv_meta is not None:
+            sub_mask = rhohv_meta.pop('_dbz_valid_sub')
+            if sub_mask is not None:
+                rhohv_meta['dbz_valid'] = sub_mask[order].astype(np.uint8).tolist()
 
         lat = _scalar(group, ['latitude', 'lat', 'radar_latitude'], _scalar(ds, ['latitude', 'lat', 'radar_latitude']))
         lon = _scalar(group, ['longitude', 'lon', 'radar_longitude'], _scalar(ds, ['longitude', 'lon', 'radar_longitude']))
@@ -516,6 +622,8 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         }
         if nyquist is not None:
             result['nyquist_velocity'] = nyquist
+        if rhohv_meta is not None:
+            result['rhohv'] = rhohv_meta
         return result
 
 

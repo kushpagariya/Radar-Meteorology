@@ -30,6 +30,34 @@ export type Scan = {
     echo_top_35_km: number | null;
     height_profile: { height_km: number; max_dbz: number | null }[];
   };
+  rhohv?: {
+    source_dbz_field: string | null;
+    full_resolution?: boolean;
+    dbz_valid?: (0 | 1)[][];
+    all: {
+      count: number;
+      min: number | null;
+      median: number | null;
+      mean: number | null;
+      max: number | null;
+      zero_count: number;
+      nonzero_count: number;
+    };
+    dbz_echo: {
+      count: number;
+      min: number | null;
+      median: number | null;
+      mean: number | null;
+      max: number | null;
+    } | null;
+    dbz_20: {
+      count: number;
+      min: number | null;
+      median: number | null;
+      mean: number | null;
+      max: number | null;
+    } | null;
+  };
 };
 export type Gate = { az: number; range: number };
 
@@ -428,18 +456,26 @@ export function scanStats(scan: Scan, threshold: number | null = null, absThresh
   };
 }
 
-export function histogram(scan: Scan, binSize = 5, lo = 0, hi = 65) {
+export function histogram(
+  scan: Scan,
+  binSize = 5,
+  lo = 0,
+  hi = 65,
+  include?: (ai: number, ri: number) => boolean,
+) {
   const bins = Array.from({ length: Math.ceil((hi - lo) / binSize) }, (_, i) => ({
     from: lo + i * binSize,
     to: lo + (i + 1) * binSize,
     count: 0,
   }));
-  for (const row of scan.values)
-    for (const v of row) {
-      if (v === null || !Number.isFinite(v)) continue;
+  scan.values.forEach((row, ai) =>
+    row.forEach((v, ri) => {
+      if (v === null || !Number.isFinite(v)) return;
+      if (include && !include(ai, ri)) return;
       const i = Math.max(0, Math.min(bins.length - 1, Math.floor((v - lo) / binSize)));
       bins[i].count++;
-    }
+    }),
+  );
   return bins;
 }
 
