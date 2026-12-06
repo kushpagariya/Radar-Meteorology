@@ -27,6 +27,7 @@ from .rainfall_analysis import (
     regional_analysis,
     timeseries_analysis,
     validate_config,
+    _compute_stats_and_classes,
 )
 from .science import _decode_slice, _is_wrapped_u16, open_dataset
 from .time_utils import parse_utc
@@ -359,3 +360,43 @@ class RealArchiveValidationTests(unittest.TestCase):
         self.assertTrue(len(exp['rows']) <= 500)
         self.assertEqual(exp['metadata']['timezone'], 'IST')
         self.assertFalse(exp['metadata']['algorithm']['gauge_validated'])
+
+    def test_scientific_audit_corrections_on_real_and_geometric_cases(self):
+        # 1. Verify clutter-gap phase jump guard suppresses bogus +32 dB / 356 mm/h artifact on 2025-09-15 vol=14
+        est_pia = estimate_single(
+            self.archive, {}, date='2025-09-15', volume_index=14, sweep=0,
+            config={'algorithm': 'zr', 'attenuation': {'enabled': True}}, tz='UTC',
+        )
+        self.assertLess(est_pia['attenuation']['max_pia_ah_db'] or 0.0, 22.0)
+        self.assertLess(est_pia['statistics']['max_mm_hr'] or 0.0, 45.0)
+
+        # 2. Verify KDP-DBZ consistency screens impossible KDP=8.42 @ DBZ=10.5 dBZ clutter spike
+        est_kdp = estimate_single(
+            self.archive, {}, date='2025-09-15', volume_index=14, sweep=0,
+            config={'algorithm': 'kdp'}, tz='UTC',
+        )
+        self.assertGreater(est_kdp['branch_counts'].get('kdp_dbz_inconsistent_rejected', 0), 0)
+        self.assertLess(est_kdp['statistics']['max_mm_hr'] or 0.0, 60.0)
+
+        # 3. Verify cos^2(elevation) projection in polar area calculation (cos^2(30 deg) = 0.75)
+        cfg = validate_config({'algorithm': 'zr'})
+        az = np.arange(360, dtype=np.float32) + 0.5
+        ranges = np.array([10.0, 11.0, 12.0], dtype=np.float32)
+        rates = np.full((360, 3), 5.0, dtype=np.float32)
+        valid = np.ones_like(rates, dtype=bool)
+        _, cats0 = _compute_stats_and_classes(rates, valid, cfg['intensity_classes'], az, ranges, elevation_deg=0.0)
+        _, cats30 = _compute_stats_and_classes(rates, valid, cfg['intensity_classes'], az, ranges, elevation_deg=30.0)
+        area0 = sum(c['area_km2'] or 0.0 for c in cats0)
+        area30 = sum(c['area_km2'] or 0.0 for c in cats30)
+        self.assertAlmostEqual(area30 / area0, 0.75, places=3)
+
+        # 4. Verify KDP-DBZ heuristic parameters are configurable and validated
+        with self.assertRaises(ValueError):
+            validate_config({'algorithm': 'kdp', 'kdp': {'kdp_consistency_kdp_min': 0.01}})
+        with self.assertRaises(ValueError):
+            validate_config({'algorithm': 'kdp', 'kdp': {'kdp_min_dbz_for_high_kdp': 60.0}})
+        est_kdp_loose = estimate_single(
+            self.archive, {}, date='2025-09-15', volume_index=14, sweep=0,
+            config={'algorithm': 'kdp', 'kdp': {'use_kdp_consistency': False}}, tz='UTC',
+        )
+        self.assertEqual(est_kdp_loose['branch_counts'].get('kdp_dbz_inconsistent_rejected', 0), 0)

@@ -28,6 +28,9 @@ export type RainfallConfig = {
     neg_kdp_policy: NegKdpPolicy;
     below_kdp_min_policy: BelowKdpPolicy;
     neg_noise_floor: number;
+    use_kdp_consistency: boolean;
+    kdp_consistency_kdp_min: number;
+    kdp_min_dbz_for_high_kdp: number;
   };
   hybrid: {
     kdp_switch: number;
@@ -447,8 +450,11 @@ export const DEFAULT_RAINFALL_CONFIG: RainfallConfig = {
     b: 0.815,
     kdp_rain_min: 0.2,
     neg_kdp_policy: 'mask',
-    below_kdp_min_policy: 'zero',
+    below_kdp_min_policy: 'mask',
     neg_noise_floor: -0.3,
+    use_kdp_consistency: true,
+    kdp_consistency_kdp_min: 0.5,
+    kdp_min_dbz_for_high_kdp: 20,
   },
   hybrid: {
     kdp_switch: 0.3,

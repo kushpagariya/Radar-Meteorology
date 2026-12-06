@@ -25,6 +25,7 @@ type Props = {
   setEndIndex: (i: number) => void;
   windowPreset: string;
   onSelectWindowPreset: (preset: string) => void;
+  onCustomRange: () => void;
   maxGapMinutes: number;
   setMaxGapMinutes: (m: number) => void;
   displayMin: number;
@@ -48,6 +49,7 @@ export default function RainfallControls({
   setEndIndex,
   windowPreset,
   onSelectWindowPreset,
+  onCustomRange,
   maxGapMinutes,
   setMaxGapMinutes,
   displayMin,
@@ -377,7 +379,10 @@ export default function RainfallControls({
               <select
                 value={startIndex}
                 disabled={!vols.length}
-                onChange={(e) => setStartIndex(Math.min(Number(e.target.value), endIndex))}
+                onChange={(e) => {
+                  onCustomRange();
+                  setStartIndex(Math.min(Number(e.target.value), endIndex));
+                }}
               >
                 {vols.map((v, i) => (
                   <option key={v.name} value={i}>
@@ -391,7 +396,10 @@ export default function RainfallControls({
               <select
                 value={endIndex}
                 disabled={!vols.length}
-                onChange={(e) => setEndIndex(Math.max(Number(e.target.value), startIndex))}
+                onChange={(e) => {
+                  onCustomRange();
+                  setEndIndex(Math.max(Number(e.target.value), startIndex));
+                }}
               >
                 {vols.map((v, i) => (
                   <option key={v.name} value={i}>
@@ -487,6 +495,58 @@ export default function RainfallControls({
           <label className="check-label">
             <input
               type="checkbox"
+              checked={config.kdp.use_kdp_consistency}
+              onChange={(e) =>
+                setConfig((c) => ({
+                  ...c,
+                  kdp: { ...c.kdp, use_kdp_consistency: e.target.checked },
+                }))
+              }
+            />
+            Empirical KDP–DBZ spike filter
+          </label>
+          {config.kdp.use_kdp_consistency && (
+            <div className="scale-inputs">
+              <label>
+                KDP ≥ (°/km)
+                <input
+                  type="number"
+                  step={0.1}
+                  min={0.05}
+                  max={5}
+                  value={config.kdp.kdp_consistency_kdp_min}
+                  onChange={(e) =>
+                    setConfig((c) => ({
+                      ...c,
+                      kdp: {
+                        ...c.kdp,
+                        kdp_consistency_kdp_min: Math.max(0.05, Number(e.target.value) || 0.5),
+                      },
+                    }))
+                  }
+                />
+              </label>
+              <label>
+                Min DBZ
+                <input
+                  type="number"
+                  step={1}
+                  min={-10}
+                  max={45}
+                  value={config.kdp.kdp_min_dbz_for_high_kdp}
+                  onChange={(e) =>
+                    setConfig((c) => ({
+                      ...c,
+                      kdp: { ...c.kdp, kdp_min_dbz_for_high_kdp: Number(e.target.value) || 20 },
+                    }))
+                  }
+                />
+              </label>
+            </div>
+          )}
+          <label className="check-label">
+            <input
+              type="checkbox"
               checked={config.attenuation.phase_qc_enabled}
               onChange={(e) =>
                 setConfig((c) => ({
@@ -497,6 +557,27 @@ export default function RainfallControls({
             />
             PHIDP jump continuity filter (≤{config.attenuation.max_phase_jump_deg}°)
           </label>
+          {config.attenuation.phase_qc_enabled && (
+            <label>
+              Max phase jump <span className="control-unit">deg</span>
+              <input
+                type="number"
+                step={5}
+                min={5}
+                max={180}
+                value={config.attenuation.max_phase_jump_deg}
+                onChange={(e) =>
+                  setConfig((c) => ({
+                    ...c,
+                    attenuation: {
+                      ...c.attenuation,
+                      max_phase_jump_deg: Math.min(180, Math.max(5, Number(e.target.value) || 25)),
+                    },
+                  }))
+                }
+              />
+            </label>
+          )}
           <label className="check-label">
             <input
               type="checkbox"

@@ -91,7 +91,7 @@ export default function RainfallInsights({ estimate, timeseries, accumulation, o
             <Sliders size={15} />
             Algorithm &amp; processing provenance
           </h2>
-          <span className="insight-meta">Gauge validated: No · {estimate.timezone}</span>
+          <span className="insight-meta">{estimate.timezone} · Uncalibrated radar estimate</span>
         </header>
         <div className="rain-prov-grid">
           <div>

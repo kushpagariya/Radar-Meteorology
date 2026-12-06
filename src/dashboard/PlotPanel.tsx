@@ -26,6 +26,7 @@ import {
   differenceScan,
   DIVERGING,
   PALETTE,
+  PHIDP_PALETTE,
   POLAR_META,
   steppedGradient,
   TIMES,
@@ -55,6 +56,7 @@ const NO_SCANS: Scan[] = [];
 export const DIFF_SCALE = POLAR_META.dbz.diffScale;
 export const ZDR_DIFF_SCALE = POLAR_META.zdr.diffScale;
 export const KDP_DIFF_SCALE = POLAR_META.kdp.diffScale;
+export const PHIDP_DIFF_SCALE = POLAR_META.phidp.diffScale;
 export const VEL_DIFF_SCALE = POLAR_META.vel.diffScale;
 export const RHOHV_DIFF_SCALE = POLAR_META.rhohv.diffScale;
 export const ACCUM_WINDOWS = [1, 3, 6, 24];
@@ -499,11 +501,17 @@ export default function PlotPanel(props: Props) {
   useEffect(() => onDisplayed(displayed), [displayed, onDisplayed]);
 
   const sectionAz = state.pin?.az ?? 270;
-  const palette = kind === 'vel' ? VELOCITY_PALETTE : PALETTE;
+  const palette = kind === 'vel' ? VELOCITY_PALETTE : kind === 'phidp' ? PHIDP_PALETTE : PALETTE;
   const absThreshold = kind === 'vel';
   const meta = POLAR_META[kind];
   const fieldLabel =
-    kind !== 'dbz' ? meta.label : state.field === 'reflectivity' ? 'Reflectivity' : 'Rainfall rate';
+    kind === 'phidp'
+      ? 'Differential Phase (ΦDP) – Degrees (°)'
+      : kind !== 'dbz'
+        ? meta.label
+        : state.field === 'reflectivity'
+          ? 'Reflectivity'
+          : 'Rainfall rate';
   const timeLabel = (i: number) =>
     day
       ? `${clockIn(tz, catalog!.volumes[i].start)}${boundaryTag(tz, catalog!.volumes[i].start, catalog!.date)}`
@@ -756,8 +764,9 @@ export default function PlotPanel(props: Props) {
             </select>
           </label>
           <p>
-            Azimuthal mean across all rays (0.2 km height bins). High tilts (10°–20°) resolve melting layers
-            best.
+            {kind === 'phidp'
+              ? 'Circular azimuthal mean across all rays (0.2 km height bins). High tilts (10°–20°) resolve melting layers best.'
+              : 'Azimuthal mean across all rays (0.2 km height bins). High tilts (10°–20°) resolve melting layers best.'}
           </p>
         </div>
         <div className="rainfall-method">

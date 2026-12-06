@@ -410,6 +410,48 @@ def _find_colocated_dbz(group, packed, range_dim, ray_dim):
     return name, var
 
 
+def _circular_phase_period(arr: np.ndarray) -> tuple[float, bool] | None:
+    """Return (period_deg, signed) for wrapped differential phase, or None if unfolded."""
+    fin = arr[np.isfinite(arr)]
+    if not fin.size:
+        return None
+    lo, hi = float(np.min(fin)), float(np.max(fin))
+    if lo >= -1e-6 and hi <= 180.0 + 1e-6:
+        return 180.0, False
+    if lo >= -180.0 - 1e-6 and hi <= 180.0 + 1e-6:
+        return 360.0, True
+    if lo >= -1e-6 and hi <= 360.0 + 1e-6:
+        return 360.0, False
+    return None
+
+
+def _wrap_phase_angle(angle: float, period: float, signed: bool) -> float:
+    wrapped = angle % period
+    if signed:
+        if wrapped >= 180.0 - 1e-9:
+            wrapped -= 360.0
+    elif wrapped >= period - 1e-9 or wrapped < 1e-9:
+        wrapped = 0.0
+    return wrapped
+
+
+def _circular_mean_phidp(arr: np.ndarray) -> float | None:
+    """Circular mean for wrapped PHIDP (e.g. mod 180°), avoiding discontinuity bias."""
+    fin = arr[np.isfinite(arr)]
+    if not fin.size:
+        return None
+    wrap = _circular_phase_period(fin)
+    if wrap is None:
+        return float(np.mean(fin))
+    period, signed = wrap
+    theta = (2.0 * math.pi / period) * fin
+    c_bar = float(np.mean(np.cos(theta)))
+    s_bar = float(np.mean(np.sin(theta)))
+    if math.hypot(c_bar, s_bar) < 1e-12:
+        return float(np.mean(fin))
+    return _wrap_phase_angle((period / (2.0 * math.pi)) * math.atan2(s_bar, c_bar), period, signed)
+
+
 def _rhohv_subset_stats(arr: np.ndarray, precision: int = 3, include_zero_counts: bool = False):
     fin = arr[np.isfinite(arr)]
     if not fin.size:
@@ -441,6 +483,7 @@ def _rhohv_subset_stats(arr: np.ndarray, precision: int = 3, include_zero_counts
 def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
     with open_dataset(path) as ds:
         group, var, field_kind, field_units, wrapped_u16, var_scale, var_offset = _resolve_field(ds, field)
+        raw_units_norm = str(getattr(var, 'units', '')).strip().lower()
         az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
         range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
         if az_var is None or range_var is None:
@@ -555,7 +598,12 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
         order = np.argsort(az)
         az = az[order]
         data = data[order]
-        values = mask_field_outliers(np.ma.filled(data, np.nan), field_kind)
+        values = np.ma.filled(data, np.nan)
+        converted_rad = False
+        if field_kind == 'phidp' and raw_units_norm in ('rad', 'radian', 'radians'):
+            values = np.degrees(values)
+            converted_rad = True
+        values = mask_field_outliers(values, field_kind)
         if rhohv_meta is not None:
             sub_mask = rhohv_meta.pop('_dbz_valid_sub')
             if sub_mask is not None:
@@ -591,6 +639,11 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
 
         spec = FIELD_SPECS[field_kind]
         finite_vals = values[np.isfinite(values)]
+        mean_val = (
+            (_circular_mean_phidp(finite_vals) if field_kind == 'phidp' else float(np.mean(finite_vals)))
+            if finite_vals.size
+            else None
+        )
         result = {
             'timestamp': timestamp,
             'synthetic': False,
@@ -608,11 +661,15 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
             'stats': {
                 'min': round(float(np.min(finite_vals)), spec.precision) if finite_vals.size else None,
                 'max': round(float(np.max(finite_vals)), spec.precision) if finite_vals.size else None,
-                'mean': round(float(np.mean(finite_vals)), spec.precision) if finite_vals.size else None,
+                'mean': round(mean_val, spec.precision) if mean_val is not None else None,
                 'valid_gates': int(finite_vals.size),
                 'total_gates': int(values.size),
             },
-            'source': 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction',
+            'source': (
+                'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; converted radians to degrees; no attenuation correction'
+                if converted_rad
+                else 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction'
+            ),
             'processing': {
                 'version': VERSION,
                 'ray_stride': ray_step,
@@ -818,6 +875,7 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
     heights_km = [round((i + 0.5) * height_step_km, 2) for i in range(n_h)]
     with open_dataset(path) as ds:
         group, var, field_kind, field_units, wrapped_u16, var_scale, var_offset = _resolve_field(ds, field)
+        raw_units_norm = str(getattr(var, 'units', '')).strip().lower()
         az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
         range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
         if az_var is None or range_var is None:
@@ -863,7 +921,10 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
             fallback=str(getattr(ds, 'time_coverage_start', 'Not provided')),
         )
 
-    vals = mask_field_outliers(np.ma.filled(data, np.nan).astype(np.float64), field_kind)
+    raw_vals = np.ma.filled(data, np.nan).astype(np.float64)
+    if field_kind == 'phidp' and raw_units_norm in ('rad', 'radian', 'radians'):
+        raw_vals = np.degrees(raw_vals)
+    vals = mask_field_outliers(raw_vals, field_kind)
     total_rays = vals.shape[0]
     min_rays = max(2 if total_rays < 20 else 18, min(total_rays, math.ceil(min_ray_fraction * total_rays)))
     rn = ranges_km[:vals.shape[1]]
@@ -872,6 +933,7 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
     bi = np.floor(heights / height_step_km).astype(int)
     in_bounds = (bi >= 0) & (bi < n_h)
 
+    phidp_wrap = _circular_phase_period(vals) if field_kind == 'phidp' else None
     avg_vals = vals if field_kind != 'reflectivity' else (10.0 ** (vals / 10.0))
     finite_mask = np.isfinite(avg_vals) & in_bounds[None, :]
 
@@ -884,7 +946,15 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
         v_sub = np.where(f_sub, avg_vals[:, in_bounds], 0.0)
 
         gate_counts = np.bincount(b_valid, weights=f_sub.sum(axis=0), minlength=n_h)
-        gate_sums = np.bincount(b_valid, weights=v_sub.sum(axis=0), minlength=n_h)
+        if phidp_wrap is not None:
+            period, signed = phidp_wrap
+            theta_sub = (2.0 * math.pi / period) * v_sub
+            cos_sub = np.where(f_sub, np.cos(theta_sub), 0.0)
+            sin_sub = np.where(f_sub, np.sin(theta_sub), 0.0)
+            cos_sums = np.bincount(b_valid, weights=cos_sub.sum(axis=0), minlength=n_h)
+            sin_sums = np.bincount(b_valid, weights=sin_sub.sum(axis=0), minlength=n_h)
+        else:
+            gate_sums = np.bincount(b_valid, weights=v_sub.sum(axis=0), minlength=n_h)
 
         # Ray coverage per height bin: a ray contributes if at least one gate in bin k is finite
         ray_bin_has = np.zeros((total_rays, n_h), dtype=bool)
@@ -897,11 +967,19 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
         for k in range(n_h):
             if ray_counts[k] < min_rays or gate_counts[k] == 0:
                 continue
-            m = float(gate_sums[k] / gate_counts[k])
-            if field_kind == 'reflectivity':
-                if not math.isfinite(m) or m <= 0:
+            if phidp_wrap is not None:
+                period, signed = phidp_wrap
+                c_k = float(cos_sums[k] / gate_counts[k])
+                s_k = float(sin_sums[k] / gate_counts[k])
+                if math.hypot(c_k, s_k) < 1e-12:
                     continue
-                m = 10.0 * math.log10(m)
+                m = _wrap_phase_angle((period / (2.0 * math.pi)) * math.atan2(s_k, c_k), period, signed)
+            else:
+                m = float(gate_sums[k] / gate_counts[k])
+                if field_kind == 'reflectivity':
+                    if not math.isfinite(m) or m <= 0:
+                        continue
+                    m = 10.0 * math.log10(m)
             if math.isfinite(m):
                 prof[k] = round(m, qvp_decimals)
 
@@ -930,6 +1008,9 @@ def summarize_qvp(heights_km, matrix, kind):
             mean_profile.append(None)
         elif kind == 'reflectivity':
             mean_profile.append(round(float(10.0 * np.log10(np.mean(10.0 ** (fin / 10.0)))), 2))
+        elif kind == 'phidp':
+            cm = _circular_mean_phidp(fin)
+            mean_profile.append(round(cm, decimals) if cm is not None else None)
         else:
             mean_profile.append(round(float(np.mean(fin)), decimals))
 

@@ -58,6 +58,25 @@ FIELD_SPECS: dict[str, RadarFieldSpec] = {
         display_range=(-0.5, 2.5),
         precision=3,
     ),
+    'phidp': RadarFieldSpec(
+        kind='phidp',
+        label='Differential Phase (ΦDP)',
+        canonical_units='°',
+        unit_aliases=frozenset({
+            'deg',
+            'degree',
+            'degrees',
+            'deg.',
+            '°',
+            'rad',
+            'radian',
+            'radians',
+        }),
+        valid_min=-360.0,
+        valid_max=360.0,
+        display_range=(0.0, 180.0),
+        precision=1,
+    ),
     'vel': RadarFieldSpec(
         kind='vel',
         label='Doppler velocity',
@@ -91,10 +110,11 @@ FIELD_SPECS: dict[str, RadarFieldSpec] = {
 }
 
 SUPPORTED_FIELDS_MESSAGE = (
-    'Only reflectivity (dBZ), ZDR (dB), KDP (deg/km), correlation coefficient (RHOHV) and Doppler velocity (VEL, m/s) fields are supported.'
+    'Only reflectivity (dBZ), ZDR (dB), KDP (deg/km), PHIDP (deg), correlation coefficient (RHOHV) and Doppler velocity (VEL, m/s) fields are supported.'
 )
 
 _KDP_ALIASES = ('kdp', 'specific_differential_phase', 'specific differential phase', 'spec_diff_phase', 'diff_phase_rate')
+_PHIDP_ALIASES = ('phidp', 'phi_dp', 'dp_phase', 'differential_phase', 'differential phase', 'differential_propagation_phase')
 _ZDR_ALIASES = ('zdr', 'differential_reflectivity', 'differential reflectivity', 'diff_refl')
 _VEL_EXACT = frozenset({'v', 'vr', 'vrh', 'vrv', 'vel', 'velh', 'velv', 'vrad', 'dop', 'doppler'})
 _RHOHV_EXACT = frozenset({'rhohv', 'rho_hv', 'rhv', 'rho', 'cc', 'cc_hv', 'ccor'})
@@ -126,6 +146,17 @@ def classify_field(name: str, var) -> tuple[str, str] | None:
         any(tok in meta for tok in _KDP_ALIASES) or ('specific' in meta and 'phase' in meta)
     ):
         return kdp.kind, kdp.canonical_units
+
+    phidp = FIELD_SPECS['phidp']
+    if (
+        units in phidp.unit_aliases
+        and 'kdp' not in meta
+        and 'specific' not in meta
+        and 'azimuth' not in meta
+        and 'elevation' not in meta
+        and any(tok in meta for tok in _PHIDP_ALIASES)
+    ):
+        return phidp.kind, phidp.canonical_units
 
     vel = FIELD_SPECS['vel']
     if (

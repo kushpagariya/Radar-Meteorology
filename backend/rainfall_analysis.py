@@ -161,8 +161,11 @@ def default_config() -> dict[str, Any]:
             'b': 0.815,
             'kdp_rain_min': 0.20,
             'neg_kdp_policy': 'mask',       # 'mask' | 'zero' | 'abs_experimental'
-            'below_kdp_min_policy': 'zero',  # 'zero' | 'mask'
+            'below_kdp_min_policy': 'mask',  # 'mask' (default: KDP invalid below noise floor) | 'zero'
             'neg_noise_floor': -0.30,
+            'use_kdp_consistency': True,
+            'kdp_consistency_kdp_min': 0.50,
+            'kdp_min_dbz_for_high_kdp': 20.0,  # empirical heuristic screening non-meteorological phase spikes
         },
         'hybrid': {
             # Composite experimental X-band framework: requires local ZDR/DSD calibration
@@ -238,6 +241,13 @@ def validate_config(raw_cfg: dict[str, Any] | None) -> dict[str, Any]:
     kdp['b'] = float(kdp['b'])
     kdp['kdp_rain_min'] = float(kdp['kdp_rain_min'])
     kdp['neg_noise_floor'] = float(kdp['neg_noise_floor'])
+    kdp['use_kdp_consistency'] = bool(kdp.get('use_kdp_consistency', True))
+    kdp['kdp_consistency_kdp_min'] = float(kdp.get('kdp_consistency_kdp_min', 0.50))
+    kdp['kdp_min_dbz_for_high_kdp'] = float(kdp.get('kdp_min_dbz_for_high_kdp', 20.0))
+    if not (math.isfinite(kdp['kdp_consistency_kdp_min']) and 0.05 <= kdp['kdp_consistency_kdp_min'] <= 5.0):
+        raise ValueError('kdp_consistency_kdp_min must be between 0.05 and 5.0 °/km.')
+    if not (math.isfinite(kdp['kdp_min_dbz_for_high_kdp']) and -10.0 <= kdp['kdp_min_dbz_for_high_kdp'] <= 45.0):
+        raise ValueError('kdp_min_dbz_for_high_kdp must be between -10 and 45 dBZ.')
     if not (math.isfinite(kdp['a']) and 0.5 <= kdp['a'] <= 300.0):
         raise ValueError('R(KDP) coefficient a must be between 0.5 and 300.')
     if not (math.isfinite(kdp['b']) and 0.3 <= kdp['b'] <= 2.5):
@@ -637,9 +647,9 @@ def _phase_qc_and_attenuation(moments: dict[str, np.ndarray], cfg: dict[str, Any
     # Valid meteorological gates for phase smoothing
     good_phase = np.isfinite(phidp) & ~phase_jump_mask
     if qc['use_rhohv'] and rhohv is not None:
-        good_phase &= np.isfinite(rhohv) & (rhohv >= qc['min_rhohv'])
+        good_phase &= np.isfinite(rhohv) & (rhohv >= max(qc['min_rhohv'], 0.85))
     if qc['use_sqi'] and sqi is not None:
-        good_phase &= np.isfinite(sqi) & (sqi >= qc['min_sqi'])
+        good_phase &= np.isfinite(sqi) & (sqi >= max(qc['min_sqi'], 0.35))
     if qc['use_dbz'] and dbz is not None:
         good_phase &= np.isfinite(dbz) & (dbz >= qc['min_dbz'])
 
@@ -657,6 +667,23 @@ def _phase_qc_and_attenuation(moments: dict[str, np.ndarray], cfg: dict[str, Any
         phidp_smooth = np.where(good_phase & valid_win, med, np.nan).astype(np.float32)
     else:
         phidp_smooth = np.where(good_phase, phidp, np.nan).astype(np.float32)
+
+    # Guard against clutter/wrapping step jumps across rejected gaps along rainy rays
+    if att['phase_qc_enabled'] and shape[1] > 2:
+        jump_thr = att['max_phase_jump_deg']
+        for ri in np.flatnonzero(np.any(np.isfinite(phidp_smooth), axis=1)):
+            cols = np.flatnonzero(np.isfinite(phidp_smooth[ri]))
+            if cols.size < 2:
+                continue
+            prev_val = float(phidp_smooth[ri, cols[0]])
+            for g in cols[1:]:
+                cur_val = float(phidp_smooth[ri, g])
+                if abs(cur_val - prev_val) > jump_thr:
+                    phase_jump_mask[ri, g] = True
+                    phidp_smooth[ri, g] = np.nan
+                else:
+                    prev_val = cur_val
+        diagnostics['phase_jump_gates'] = int(np.sum(phase_jump_mask))
 
     # Estimate system baseline Phi_dp(0) from moderate/light rain gates if not manually supplied
     sys_offset = att['phidp_system_offset_deg']
@@ -676,15 +703,19 @@ def _phase_qc_and_attenuation(moments: dict[str, np.ndarray], cfg: dict[str, Any
 
     if baseline is not None:
         diagnostics['system_phidp_baseline_deg'] = round(baseline, 2)
-        raw_delta = np.where(np.isfinite(phidp_smooth), np.maximum(0.0, phidp_smooth - baseline), np.nan)
-        # Running monotonic envelope along range over finite phase path
+        # Only precipitation-grade gates (DBZ >= 20 dBZ when DBZ available) may advance monotonic PIA path phase,
+        # preventing weak clutter islands from injecting false +20..30 dB downstream attenuation.
+        precip_phase = np.isfinite(phidp_smooth) & ~phase_jump_mask
+        if dbz is not None:
+            precip_phase &= np.isfinite(dbz) & (dbz >= 20.0)
+        raw_delta = np.where(precip_phase, np.maximum(0.0, phidp_smooth - baseline), np.nan)
+        # Running monotonic envelope along range over contiguous valid precipitation phase
         filled_for_cum = np.where(np.isfinite(raw_delta), raw_delta, 0.0)
         delta_mono = np.maximum.accumulate(filled_for_cum, axis=1)
-        # Keep delta_phidp valid where DBZ/PHIDP echo exists (or along ray downstream inside echoes)
         has_echo = np.isfinite(dbz) if dbz is not None else np.isfinite(phidp)
         delta_phidp = np.where(has_echo, np.clip(delta_mono, 0.0, 360.0), np.nan).astype(np.float32)
 
-        fin_delta = delta_phidp[np.isfinite(delta_phidp) & good_phase]
+        fin_delta = delta_phidp[np.isfinite(delta_phidp) & precip_phase]
         if fin_delta.size:
             max_dphi = float(np.max(fin_delta))
             diagnostics['max_delta_phidp_deg'] = round(max_dphi, 2)
@@ -791,6 +822,17 @@ def _evaluate_gates(
     pass_mask = has_req & ~fail_qc
     branch_counts: dict[str, int] = {}
 
+    def _inconsistent_kdp_mask():
+        if not (apply_qc and kdp_cfg.get('use_kdp_consistency', True) and kdp is not None and dbz_raw is not None):
+            return np.zeros(shape, dtype=bool)
+        dbz_eff = phase_bundle['dbz_corr'] if phase_bundle['dbz_corr'] is not None else dbz_raw
+        if phase_bundle['delta_phidp'] is not None and not att['enabled']:
+            ah_est = np.where(np.isfinite(phase_bundle['delta_phidp']), att['gamma_pia_db_per_deg'] * phase_bundle['delta_phidp'], 0.0)
+            dbz_eff = np.where(np.isfinite(dbz_raw), dbz_raw + ah_est, np.nan)
+        min_kdp_chk = float(kdp_cfg.get('kdp_consistency_kdp_min', 0.50))
+        min_dbz_kdp = float(kdp_cfg.get('kdp_min_dbz_for_high_kdp', 20.0))
+        return pass_mask & np.isfinite(kdp) & (kdp >= min_kdp_chk) & ((~np.isfinite(dbz_eff)) | (dbz_eff < min_dbz_kdp))
+
     if algo == 'zr':
         with np.errstate(over='ignore', invalid='ignore'):
             lin_z = 10.0 ** (np.clip(dbz, -80.0, 80.0) / 10.0)
@@ -826,6 +868,12 @@ def _evaluate_gates(
         else:
             rates[below_thr] = 0.0
 
+        # Physical self-consistency check: reject strong KDP (>= 0.5 deg/km) when path-corrected DBZ < 20 dBZ
+        # (prevents non-meteorological phase-gradient spikes at clutter edges from producing >100 mm/h).
+        inconsistent_kdp = _inconsistent_kdp_mask()
+        algo_rejected |= inconsistent_kdp
+        branch_counts['kdp_dbz_inconsistent_rejected'] = int(np.sum(inconsistent_kdp))
+
         active = pass_mask & ~algo_rejected & (k_vals >= k_min)
         with np.errstate(over='ignore', invalid='ignore'):
             r_pos = kdp_cfg['a'] * (k_vals ** kdp_cfg['b'])
@@ -838,15 +886,17 @@ def _evaluate_gates(
     else:  # hybrid (composite Z-ZDR-KDP, marked requires_calibration)
         has_kdp = kdp is not None
         has_zdr = zdr is not None
+        kdp_ok = ~_inconsistent_kdp_mask()
         heavy = (
             pass_mask
+            & kdp_ok
             & has_kdp
             & np.isfinite(kdp)
             & (kdp >= hyb_cfg['kdp_switch'])
             & (np.isfinite(zdr) & (zdr >= hyb_cfg['zdr_min_db']) if has_zdr else False)
         )
         heavy_kdp_only = (
-            pass_mask & has_kdp & np.isfinite(kdp) & (kdp >= hyb_cfg['kdp_switch']) & ~heavy
+            pass_mask & kdp_ok & has_kdp & np.isfinite(kdp) & (kdp >= hyb_cfg['kdp_switch']) & ~heavy
         )
         light_z_zdr = (
             pass_mask
@@ -985,10 +1035,15 @@ def _algorithm_doc(cfg: dict[str, Any], freq_ghz: float) -> dict[str, Any]:
                 'kdp_rain_min': kdp['kdp_rain_min'],
                 'neg_kdp_policy': kdp['neg_kdp_policy'],
                 'below_kdp_min_policy': kdp['below_kdp_min_policy'],
+                'use_kdp_consistency': kdp['use_kdp_consistency'],
+                'kdp_consistency_kdp_min': kdp['kdp_consistency_kdp_min'],
+                'kdp_min_dbz_for_high_kdp': kdp['kdp_min_dbz_for_high_kdp'],
             },
             'validity_conditions': (
                 f"Requires KDP >= {kdp['kdp_rain_min']} °/km (policy={kdp['below_kdp_min_policy']}) and QC pass; "
-                f"negative KDP policy = '{kdp['neg_kdp_policy']}' (never blindly inverted unless abs_experimental chosen)."
+                f"negative KDP policy = '{kdp['neg_kdp_policy']}'. Optional empirical clutter-spike screening "
+                f"(KDP >= {kdp['kdp_consistency_kdp_min']} °/km & DBZ_eff < {kdp['kdp_min_dbz_for_high_kdp']} dBZ: "
+                f"{'ON' if kdp['use_kdp_consistency'] else 'OFF'}) is heuristic, not a universal physical law."
             ),
             'limitations': (
                 'KDP is noisy in light rain (<0.2–0.3 °/km) and vulnerable to non-meteorological backscatter phase Δδ '
@@ -1037,13 +1092,15 @@ def _compute_stats_and_classes(
     classes: list[dict[str, Any]],
     azimuths: np.ndarray,
     ranges_km: np.ndarray,
+    elevation_deg: float = 0.0,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     valid_vals = rates[valid_mask].astype(np.float64)
     n_valid = int(valid_vals.size)
     dr = float(np.median(np.diff(ranges_km))) if len(ranges_km) > 1 else 0.15
     daz = float(np.median(np.diff(np.sort(azimuths)))) if len(azimuths) > 1 else 1.0
     dtheta = math.radians(max(0.1, daz))
-    cell_area = ranges_km.astype(np.float64) * dr * dtheta
+    cos_el_sq = math.cos(math.radians(elevation_deg)) ** 2
+    cell_area = ranges_km.astype(np.float64) * dr * dtheta * cos_el_sq
 
     if n_valid == 0:
         stats = {
@@ -1180,7 +1237,7 @@ def estimate_single(
     phase_bundle = _phase_qc_and_attenuation(sweep_data['moments'], cfg)
     eval_res = _evaluate_gates(sweep_data['moments'], sweep_data['ranges_km'], cfg, phase_bundle, apply_qc=True)
     stats, categories = _compute_stats_and_classes(
-        eval_res['rates'], eval_res['valid_mask'], cfg['intensity_classes'], sweep_data['azimuths'], sweep_data['ranges_km']
+        eval_res['rates'], eval_res['valid_mask'], cfg['intensity_classes'], sweep_data['azimuths'], sweep_data['ranges_km'], sweep_data['elevation_deg']
     )
     ppi = _subsampled_ppi_payload(sweep_data, eval_res, phase_bundle, cfg, tz_name)
     doc = _algorithm_doc(cfg, sweep_data['frequency_ghz'])
@@ -1316,8 +1373,8 @@ def compare_algorithms(
     r_step = max(1, math.ceil(len(az) / 360))
     g_step = max(1, math.ceil(len(ranges) / 220))
 
-    stats_a, _ = _compute_stats_and_classes(ev_a['rates'], ev_a['valid_mask'], cfg_a['intensity_classes'], az, ranges)
-    stats_b, _ = _compute_stats_and_classes(ev_b['rates'], ev_b['valid_mask'], cfg_b['intensity_classes'], az, ranges)
+    stats_a, _ = _compute_stats_and_classes(ev_a['rates'], ev_a['valid_mask'], cfg_a['intensity_classes'], az, ranges, sweep_data['elevation_deg'])
+    stats_b, _ = _compute_stats_and_classes(ev_b['rates'], ev_b['valid_mask'], cfg_b['intensity_classes'], az, ranges, sweep_data['elevation_deg'])
 
     diff_fin = diff[both_valid].astype(np.float64)
     if diff_fin.size:
@@ -1562,7 +1619,7 @@ def distribution_analysis(
     eff_rejected = eval_res['rejected_mask'] & sel_mask
 
     stats, categories = _compute_stats_and_classes(
-        eval_res['rates'], eff_valid, cfg['intensity_classes'], sweep_data['azimuths'], sweep_data['ranges_km']
+        eval_res['rates'], eff_valid, cfg['intensity_classes'], sweep_data['azimuths'], sweep_data['ranges_km'], sweep_data['elevation_deg']
     )
 
     valid_vals = eval_res['rates'][eff_valid].astype(np.float64)
@@ -1793,7 +1850,7 @@ def timeseries_analysis(
         active_mask = active_ev['valid_mask'] & item['sampled'][:, None]
         if reg_mask is not None:
             active_mask &= reg_mask
-        _, cat_rows = _compute_stats_and_classes(active_ev['rates'], active_mask, classes, az, ranges)
+        _, cat_rows = _compute_stats_and_classes(active_ev['rates'], active_mask, classes, az, ranges, item['elevation_deg'])
 
         series.append({
             'volume_index': idx,
@@ -1852,13 +1909,17 @@ def accumulation_analysis(
     ranges = base['ranges_km']
     shape = (AZ_BINS, len(ranges))
 
-    # Pre-evaluate valid rainfall grids per volume
+    # Pre-evaluate valid rainfall grids per volume:
+    # - Unsampled rays (~sampled) and QC-rejected gates stay NaN (never zero).
+    # - Sampled clear-sky no-echo gates within active range contribute 0.0 mm/h
+    #   at storm arrival/departure boundaries (consistent with backend/pipeline.py).
+    in_range = (ranges >= cfg['qc']['range_min_km']) & (ranges <= cfg['qc']['range_max_km'])
     evals = []
     for item in items:
         ph = _phase_qc_and_attenuation(item['moments'], cfg)
         ev = _evaluate_gates(item['moments'], ranges, cfg, ph, apply_qc=True)
-        # Missing/unsampled azimuths strictly masked to NaN
-        r_grid = np.where(item['sampled'][:, None] & ev['valid_mask'], ev['rates'], np.nan).astype(np.float64)
+        clear_zero = item['sampled'][:, None] & in_range[None, :] & ev['missing_mask'] & ~ev['rejected_mask']
+        r_grid = np.where(item['sampled'][:, None] & ev['valid_mask'], ev['rates'], np.where(clear_zero, 0.0, np.nan)).astype(np.float64)
         evals.append(r_grid)
 
     total_mm = np.zeros(shape, dtype=np.float64)
@@ -1897,23 +1958,27 @@ def accumulation_analysis(
     sufficient_coverage = valid_intervals >= 1 and temporal_coverage >= min_coverage_fraction
 
     cov_vals = accum_grid[has_cov]
-    pos_vals = cov_vals[cov_vals > 0.0]
+    pos_vals = cov_vals[cov_vals >= 0.1]
     dr = float(ranges[1] - ranges[0]) if len(ranges) > 1 else 0.6
-    cell_area = ranges.astype(np.float64) * dr * math.radians(1.0)
+    cos_el_sq = math.cos(math.radians(base['elevation_deg'])) ** 2
+    cell_area = ranges.astype(np.float64) * dr * math.radians(1.0) * cos_el_sq
     covered_area_km2 = float(np.sum(np.where(has_cov, cell_area[None, :], 0.0)))
     raining_area_km2 = float(np.sum(np.where(has_cov & (accum_grid >= 0.1), cell_area[None, :], 0.0)))
 
     # Mean depth over covered area and over raining >= 0.1 mm area
-    mean_mm = float(np.mean(cov_vals)) if cov_vals.size else None
-    median_mm = float(np.median(cov_vals)) if cov_vals.size else None
+    mean_mm = float(np.mean(pos_vals)) if pos_vals.size else (0.0 if cov_vals.size else None)
+    median_mm = float(np.median(pos_vals)) if pos_vals.size else (0.0 if cov_vals.size else None)
     max_mm = float(np.max(cov_vals)) if cov_vals.size else None
-    p90_mm = float(np.percentile(cov_vals, 90)) if cov_vals.size else None
-    p95_mm = float(np.percentile(cov_vals, 95)) if cov_vals.size else None
+    p90_mm = float(np.percentile(pos_vals, 90)) if pos_vals.size else (0.0 if cov_vals.size else None)
+    p95_mm = float(np.percentile(pos_vals, 95)) if pos_vals.size else (0.0 if cov_vals.size else None)
     area_weighted_mean_mm = (
         float(np.sum(np.where(has_cov, accum_grid * cell_area[None, :], 0.0)) / max(1e-9, covered_area_km2))
         if cov_vals.size
         else None
     )
+
+    # Display mask: keep raining >= 0.01 mm visible while preserving clear covered gates cleanly
+    display_accum = np.where(has_cov & (accum_grid >= 0.01), accum_grid, np.nan)
 
     doc = _algorithm_doc(cfg, base['frequency_ghz'])
     return {
@@ -1933,7 +1998,7 @@ def accumulation_analysis(
         'units': 'mm',
         'azimuths': [round(float(x), 2) for x in az],
         'ranges': [round(float(x), 3) for x in ranges],
-        'values': _to_json_grid(accum_grid, decimals=2),
+        'values': _to_json_grid(display_accum, decimals=2),
         'algorithm': doc,
         'accumulation': {
             'method': 'Trapezoidal numerical integration of valid co-registered polar rain rates R(t)',
@@ -2009,7 +2074,7 @@ def regional_analysis(
         snap_ph = _phase_qc_and_attenuation(snap_item['moments'], cfg)
         snap_ev = _evaluate_gates(snap_item['moments'], ranges, cfg, snap_ph, apply_qc=True)
         snap_valid = snap_ev['valid_mask'] & snap_item['sampled'][:, None] & reg_mask
-        snap_stats, snap_cats = _compute_stats_and_classes(snap_ev['rates'], snap_valid, cfg['intensity_classes'], az, ranges)
+        snap_stats, snap_cats = _compute_stats_and_classes(snap_ev['rates'], snap_valid, cfg['intensity_classes'], az, ranges, snap_item['elevation_deg'])
 
         reg_total = int(np.sum(reg_mask))
         reg_valid_pct = round(100.0 * int(np.sum(snap_valid)) / reg_total, 2) if reg_total else None

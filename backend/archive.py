@@ -187,7 +187,13 @@ class Archive:
                     zf.close()
 
             mean_profile, summary = summarize_qvp(heights_km, matrix, kind)
-            avg_note = 'linear-Z average' if kind == 'reflectivity' else 'azimuthal mean'
+            avg_note = (
+                'linear-Z average'
+                if kind == 'reflectivity'
+                else 'circular mean (mod 180°)'
+                if kind == 'phidp'
+                else 'azimuthal mean'
+            )
             payload = {
                 'id': f'{date}-{field}-qvp-{sweep}', 'date': date, 'field': field, 'kind': kind, 'units': units,
                 'sweep': sweep, 'elevation_deg': round(float(angles[sweep]), 2), 'synthetic': False,

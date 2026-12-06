@@ -74,9 +74,10 @@ class ScienceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'fixture.nc';write_fixture(path)
             fields={f['name']:f for f in inspect_netcdf(path)['fields']}
-            self.assertEqual(set(fields.keys()),{'DBZH','ZDR','KDP','VEL','RHOHV'})
+            self.assertEqual(set(fields.keys()),{'DBZH','ZDR','KDP','PHIDP','VEL','RHOHV'})
             self.assertEqual(fields['ZDR']['units'],'dB')
             self.assertEqual(fields['KDP']['units'],'deg/km')
+            self.assertEqual(fields['PHIDP']['units'],'deg')
             self.assertEqual(fields['VEL']['units'],'m/s')
             self.assertEqual(fields['RHOHV']['units'],'dimensionless')
             scan=read_scan(path,'DBZH',1)
@@ -99,6 +100,11 @@ class ScienceTests(unittest.TestCase):
             self.assertIsNone(rho_scan['values'][0][0])
             self.assertAlmostEqual(rho_scan['values'][0][1],0.661,places=3)
             self.assertEqual(rho_scan['stats']['valid_gates'],15)
+            phidp_scan=read_scan(path,'PHIDP',0)
+            self.assertEqual(phidp_scan['units'],'°')
+            self.assertEqual(phidp_scan['field_label'],'Differential Phase (ΦDP)')
+            self.assertEqual(phidp_scan['display_range'],[0.0,180.0])
+            self.assertAlmostEqual(phidp_scan['values'][0][0],90.0,places=2)
             with self.assertRaisesRegex(ValueError,'correlation coefficient'):
                 read_scan(path,'SQI',0)
             with self.assertRaisesRegex(ValueError,'correlation coefficient'):
@@ -106,16 +112,15 @@ class ScienceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Doppler velocity'):
                 read_scan(path,'SNR',0)
             with self.assertRaisesRegex(ValueError,'Doppler velocity'):
-                read_scan(path,'PHIDP',0)
-            with self.assertRaisesRegex(ValueError,'Doppler velocity'):
                 read_scan(path,'WIDTH',0)
     def test_packed_ray_layout(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'packed.nc';write_fixture(path,True)
-            self.assertEqual(len(inspect_netcdf(path)['fields']),5)
+            self.assertEqual(len(inspect_netcdf(path)['fields']),6)
             self.assertEqual(read_scan(path,'DBZH',1)['values'][0],[16,17,18,19])
             self.assertEqual(read_scan(path,'ZDR',1)['units'],'dB')
             self.assertEqual(read_scan(path,'KDP',1)['units'],'°/km')
+            self.assertEqual(read_scan(path,'PHIDP',1)['units'],'°')
             self.assertEqual(read_scan(path,'VEL',1)['units'],'m/s')
             self.assertEqual(read_scan(path,'RHOHV',1)['units'],'dimensionless')
     def test_wrapped_sigmet_kdp_and_zdr_decoding(self):
@@ -324,5 +329,95 @@ class ScienceTests(unittest.TestCase):
             self.assertIsNone(res2['rhohv']['source_dbz_field'])
             self.assertIsNone(res2['rhohv']['dbz_echo'])
             self.assertNotIn('dbz_valid',res2['rhohv'])
+    def test_phidp_radians_qvp_and_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'phidp_rad.nc';write_fixture(path,True)
+            with Dataset(path,'a') as ds:
+                phi=ds.createVariable('PHI_DP','f4',('n_points',),fill_value=-9999.0)
+                phi.units='radians';phi.long_name='Differential phase';phi[:]=np.float32(math.pi/2.0)
+            fields={f['name']:f for f in inspect_netcdf(path)['fields']}
+            self.assertIn('PHI_DP',fields)
+            self.assertEqual(fields['PHI_DP']['units'],'radians')
+            scan=read_scan(path,'PHI_DP',0)
+            self.assertEqual(scan['field_label'],'Differential Phase (ΦDP)')
+            self.assertEqual(scan['units'],'°')
+            self.assertAlmostEqual(scan['values'][0][0],90.0,places=2)
+            self.assertIn('radians',scan['source'])
+            qvp=compute_qvp_single(path,'PHIDP',0)
+            self.assertEqual(qvp['units'],'°')
+            with TestClient(app) as client:
+                with path.open('rb') as handle:
+                    up=client.post('/api/files',files={'file':('phidp_rad.nc',handle,'application/x-netcdf')})
+                self.assertEqual(up.status_code,200)
+                fid=up.json()['id']
+                sc=client.get(f'/api/files/{fid}/scan',params={'field':'PHIDP','sweep':0,'tz':'IST'})
+                self.assertEqual(sc.status_code,200)
+                self.assertEqual(sc.json()['units'],'°')
+                self.assertEqual(sc.json()['display_range'],[0.0,180.0])
+                qv=client.get(f'/api/files/{fid}/qvp',params={'field':'PHIDP','sweep':0,'tz':'IST'})
+                self.assertEqual(qv.status_code,200)
+                self.assertEqual(qv.json()['units'],'°')
+                self.assertEqual(qv.json()['kind'],'phidp')
+                mz=client.get(f'/api/files/{fid}/maxz',params={'field':'PHIDP'})
+                self.assertEqual(mz.status_code,422)
+                self.assertEqual(client.delete(f'/api/files/{fid}').status_code,200)
+    def test_phidp_real_archive_fidelity_and_kdp_relation(self):
+        from backend.archive import Archive
+        from backend.pipeline import VolumeRef
+        from backend.science import _circular_mean_phidp, open_dataset
+        from backend.time_utils import parse_utc
+        arc=Archive()
+        day_dates={d['date'] for d in arc.days()}
+        if '2025-09-18' not in day_dates:
+            self.skipTest('Mahabaleshwar NetCDF archive not available in test environment')
+        _,vol=arc._volume('2025-09-18',62)
+        src=vol['source']
+        raw_bytes=VolumeRef(src['path'],src['member'],parse_utc(vol['start'])).read_bytes()
+        with open_dataset(raw_bytes) as ds:
+            start=int(ds.variables['sweep_start_ray_index'][0])
+            end=int(ds.variables['sweep_end_ray_index'][0])
+            raw_parts=[np.ma.array(ds.variables['PHIDP'][int(ds.variables['ray_start_index'][r]):int(ds.variables['ray_start_index'][r])+int(ds.variables['ray_n_gates'][r])],copy=False) for r in range(start,end+1)]
+            raw=np.ma.concatenate(raw_parts).compressed().astype(float)
+        full=read_scan(raw_bytes,'PHIDP',0,max_rays=10000,max_gates=10000)
+        self.assertEqual(full['stats']['valid_gates'],int(raw.size))
+        self.assertAlmostEqual(full['stats']['min'],float(raw.min()),places=1)
+        self.assertAlmostEqual(full['stats']['max'],float(raw.max()),places=1)
+        self.assertAlmostEqual(full['stats']['mean'],float(_circular_mean_phidp(raw)),places=1)
+        res=arc.sweep('2025-09-18',62,'PHIDP',0,tz='IST')
+        self.assertEqual(res['units'],'°')
+        self.assertEqual(res['field_label'],'Differential Phase (ΦDP)')
+        self.assertEqual(res['display_range'],[0.0,180.0])
+        kdp=arc.sweep('2025-09-18',62,'KDP',0,tz='IST')
+        self.assertEqual(kdp['units'],'°/km')
+        with TestClient(app) as client:
+            r=client.get('/api/archive/2025-09-18/volumes/62/sweep',params={'field':'PHIDP','sweep':0,'tz':'IST'})
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.json()['units'],'°')
+            q=client.get('/api/archive/2025-09-18/qvp',params={'field':'PHIDP','sweep':5,'tz':'IST'})
+            self.assertEqual(q.status_code,200)
+            self.assertEqual(q.json()['units'],'°')
+            self.assertEqual(q.json()['kind'],'phidp')
+            self.assertEqual(client.get('/api/archive/2025-09-18/volumes/62/maxz',params={'field':'PHIDP'}).status_code,422)
+    def test_phidp_circular_mean_avoids_wrap_bias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'phidp_wrap.nc'
+            with Dataset(path,'w') as ds:
+                ds.createDimension('time',4);ds.createDimension('range',2);ds.createDimension('sweep',1);ds.createDimension('n_points',8)
+                az=ds.createVariable('azimuth','f4',('time',));az.units='degrees';az[:]=[0,90,180,270]
+                rng=ds.createVariable('range','f4',('range',));rng.units='kilometers';rng[:]=[10,20]
+                ds.createVariable('elevation','f4',('time',))[:]=[30.0]*4
+                ds.createVariable('sweep_start_ray_index','i4',('sweep',))[:]=[0]
+                ds.createVariable('sweep_end_ray_index','i4',('sweep',))[:]=[3]
+                ds.createVariable('ray_start_index','i4',('time',))[:]=np.arange(4)*2
+                ds.createVariable('ray_n_gates','i4',('time',))[:]=2
+                phi=ds.createVariable('PHIDP','f4',('n_points',),fill_value=-9999.0);phi.units='deg'
+                # Wrapped mod-180 boundary values 178 deg and 2 deg -> circular mean is 0 deg (not 90 deg!)
+                vals=np.array([[178.0,178.0],[178.0,178.0],[2.0,2.0],[2.0,2.0]],dtype='f4')
+                phi[:]=vals.ravel()
+            scan=read_scan(path,'PHIDP',0)
+            self.assertEqual(scan['stats']['mean'],0.0)
+            qvp=compute_qvp_single(path,'PHIDP',0)
+            hi=min(range(len(qvp['heights_km'])),key=lambda i:abs(qvp['heights_km'][i]-5.1))
+            self.assertAlmostEqual(qvp['values'][0][hi],0.0,places=2)
 
 if __name__=='__main__': unittest.main()

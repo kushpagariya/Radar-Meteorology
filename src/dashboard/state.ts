@@ -93,7 +93,7 @@ export function readState(params: URLSearchParams): ViewState {
     zr: preset.id,
     a: preset.id === 'custom' ? num(params.get('a'), 200, 1, 2000) : preset.a,
     b: preset.id === 'custom' ? num(params.get('b'), 1.6, 0.5, 3) : preset.b,
-    threshold: params.has('thr') ? num(params.get('thr'), scale.threshold, -20, 80) : null,
+    threshold: params.has('thr') ? num(params.get('thr'), scale.threshold, -20, 360) : null,
     pin:
       pinAz !== null && pinR !== null ? { az: num(pinAz, 0, 0, 360), range: num(pinR, 10, 0, 2000) } : null,
     compareTime: Math.round(num(params.get('ct'), 0, 0, 1000)),

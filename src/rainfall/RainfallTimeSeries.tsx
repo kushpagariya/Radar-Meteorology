@@ -71,6 +71,7 @@ export default function RainfallTimeSeries({ data, loading, error, volumeIndex, 
     { id: 'heavy', label: 'Heavy', color: '#63b86d' },
     { id: 'moderate', label: 'Moderate', color: '#3594b7' },
     { id: 'light', label: 'Light', color: '#6ec2da' },
+    { id: 'no_rain', label: 'No rain', color: '#d7eced' },
   ];
 
   return (
@@ -152,16 +153,18 @@ export default function RainfallTimeSeries({ data, loading, error, volumeIndex, 
 
             {series.map((s, i) => {
               const isCur = s.volume_index === volumeIndex;
-              const vActive = getVal(data.active_algorithm.algorithm, s) ?? getVal('zr', s) ?? 0;
+              const vActive = getVal(data.active_algorithm.algorithm, s);
               return (
                 <g key={s.volume_index} className="clickable" onClick={() => onSelectVolume(s.volume_index)}>
                   {isCur && <line x1={X(i)} y1={pt} x2={X(i)} y2={pt + ph} className="cursor" />}
-                  <circle
-                    cx={X(i)}
-                    cy={Y(vActive)}
-                    r={isCur ? 4.5 : 2.8}
-                    className={isCur ? 'dot current' : 'dot'}
-                  />
+                  {vActive !== null && (
+                    <circle
+                      cx={X(i)}
+                      cy={Y(vActive)}
+                      r={isCur ? 4.5 : 2.8}
+                      className={isCur ? 'dot current' : 'dot'}
+                    />
+                  )}
                   {(i % Math.max(1, Math.floor(series.length / 8)) === 0 || i === series.length - 1) && (
                     <text x={X(i)} y={h - 10} textAnchor="middle" fontSize="9">
                       {clockIn(data.timezone, s.timestamp).slice(0, 5)}

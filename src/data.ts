@@ -111,6 +111,21 @@ export const VELOCITY_PALETTE = [
   '#a23a33',
   '#752320',
 ];
+/** 12-step progression tailored for Differential Phase (ΦDP, 0°–180°). */
+export const PHIDP_PALETTE = [
+  '#1b4965',
+  '#2c7da0',
+  '#468faf',
+  '#61a5c2',
+  '#52b788',
+  '#95d5b2',
+  '#e9c46a',
+  '#f4a261',
+  '#e76f51',
+  '#c83e4d',
+  '#8f2d56',
+  '#4a3f78',
+];
 
 export const DBZ_RED_AT = 45;
 export const PALETTE_RED_START = 9;
@@ -427,29 +442,83 @@ export function valueAt(scan: Scan, gate: Gate) {
   return idx ? (scan.values[idx.ai]?.[idx.ri] ?? null) : null;
 }
 
-export function scanStats(scan: Scan, threshold: number | null = null, absThreshold = false) {
+function circularPeriod(vals: number[]): { period: number; signed: boolean } | null {
+  let lo = Infinity,
+    hi = -Infinity;
+  for (const v of vals) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (lo >= -1e-6 && hi <= 180 + 1e-6) return { period: 180, signed: false };
+  if (lo >= -180 - 1e-6 && hi <= 180 + 1e-6) return { period: 360, signed: true };
+  if (lo >= -1e-6 && hi <= 360 + 1e-6) return { period: 360, signed: false };
+  return null;
+}
+
+/** Circular mean for wrapped differential phase (e.g. mod 180°), avoiding discontinuity bias. */
+export function circularMeanPhase(vals: number[]): { mean: number; circular: boolean } {
+  if (!vals.length) return { mean: 0, circular: false };
+  const wrap = circularPeriod(vals);
+  if (!wrap) return { mean: vals.reduce((a, b) => a + b, 0) / vals.length, circular: false };
+  const { period, signed } = wrap;
+  const k = (2 * Math.PI) / period;
+  let cSum = 0,
+    sSum = 0;
+  for (const v of vals) {
+    cSum += Math.cos(k * v);
+    sSum += Math.sin(k * v);
+  }
+  const cBar = cSum / vals.length;
+  const sBar = sSum / vals.length;
+  if (Math.hypot(cBar, sBar) < 1e-12)
+    return { mean: vals.reduce((a, b) => a + b, 0) / vals.length, circular: false };
+  let deg = (((Math.atan2(sBar, cBar) / k) % period) + period) % period;
+  if (signed) {
+    if (deg >= 180 - 1e-9) deg -= 360;
+  } else if (deg >= period - 1e-9 || deg < 1e-9) {
+    deg = 0;
+  }
+  return { mean: deg, circular: period === 180 };
+}
+
+export function scanStats(
+  scan: Scan,
+  threshold: number | null = null,
+  absThreshold = false,
+  circularPhase = false,
+) {
   let min = Infinity,
     max = -Infinity,
     sum = 0,
-    count = 0,
     area = 0;
+  const vals: number[] = [];
   const dTheta = scan.azimuths.length > 1 ? Math.abs(scan.azimuths[1] - scan.azimuths[0]) || 1 : 1;
   const dr = scan.ranges.length > 1 ? scan.ranges[1] - scan.ranges[0] : 1;
   scan.values.forEach((row) =>
     row.forEach((v, ri) => {
       if (v === null || !Number.isFinite(v)) return;
+      vals.push(v);
       min = Math.min(min, v);
       max = Math.max(max, v);
       sum += v;
-      count++;
       const cmp = absThreshold ? Math.abs(v) : v;
       if (threshold !== null && cmp >= threshold) area += scan.ranges[ri] * dr * ((dTheta * Math.PI) / 180);
     }),
   );
+  const count = vals.length;
+  let median = 0;
+  if (count) {
+    const sorted = [...vals].sort((a, b) => a - b);
+    const mid = Math.floor(count / 2);
+    median = count % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  const circ = circularPhase && count ? circularMeanPhase(vals) : null;
   return {
     min: count ? min : 0,
     max: count ? max : 0,
-    mean: count ? sum / count : 0,
+    mean: circ ? circ.mean : count ? sum / count : 0,
+    median,
+    circular: circ?.circular ?? false,
     count,
     coverage: (count / (scan.azimuths.length * scan.ranges.length)) * 100,
     areaKm2: area,
@@ -488,15 +557,27 @@ export function differenceScan(a: Scan, b: Scan): Scan | null {
     a.ranges.some((v, i) => Math.abs(v - b.ranges[i]) > 1e-6)
   )
     return null;
+  const kind = polarKind(b.field);
+  const phidp180 =
+    kind === 'phidp' &&
+    [a, b].every((s) =>
+      s.values.every((row) => row.every((v) => v === null || (v >= -1e-6 && v <= 180 + 1e-6))),
+    );
   return {
     ...b,
     id: `${a.id}-vs-${b.id}`,
     values: b.values.map((row, ai) =>
       row.map((v, ri) => {
         const u = a.values[ai][ri];
-        // Treat no-echo as 0 dBZ so growth and decay at echo edges remain visible.
-        if (v === null && u === null) return null;
-        return Math.round(((v ?? 0) - (u ?? 0)) * 10) / 10;
+        if (kind === 'dbz') {
+          // Treat no-echo as 0 dBZ so growth and decay at echo edges remain visible.
+          if (v === null && u === null) return null;
+          return Math.round(((v ?? 0) - (u ?? 0)) * 10) / 10;
+        }
+        if (v === null || u === null) return null;
+        let diff = v - u;
+        if (phidp180) diff = ((((diff + 90) % 180) + 180) % 180) - 90;
+        return Math.round(diff * 100) / 100;
       }),
     ),
     field: 'difference',
@@ -597,16 +678,18 @@ export const SOURCE_FIELDS: Record<string, string> = {
   DBZE: 'DBZE · enhanced',
   ZDR: 'ZDR · differential reflectivity',
   KDP: 'KDP – Specific Differential Phase',
+  PHIDP: 'PHIDP – Differential Phase (ΦDP)',
   VEL: 'VEL · Doppler velocity',
   RHOHV: 'RHOHV · Correlation Coefficient (ρHV)',
 };
 export const DBZ_FIELDS = SOURCE_FIELDS;
 export const ZDR_SCALE = { min: -3, max: 6, threshold: 1.5 };
 export const KDP_SCALE = { min: -0.5, max: 2.5, threshold: 0.5 };
+export const PHIDP_SCALE = { min: 0, max: 180, threshold: 60 };
 export const VEL_SCALE = { min: -20, max: 20, threshold: 10 };
 export const RHOHV_SCALE = { min: 0.0, max: 1.0, threshold: 0.9 };
 
-export type PolarKind = 'dbz' | 'zdr' | 'kdp' | 'vel' | 'rhohv';
+export type PolarKind = 'dbz' | 'zdr' | 'kdp' | 'phidp' | 'vel' | 'rhohv';
 
 export function isZdrName(name?: string, units?: string) {
   if (units?.trim().toLowerCase() === 'db') return true;
@@ -649,9 +732,19 @@ export function isRhohvName(name?: string, units?: string) {
   );
 }
 
+export function isPhidpName(name?: string, units?: string) {
+  if (!name || /kdp|specific|azimuth|elevation/i.test(name)) return false;
+  if (/phidp|phi_dp|dp_phase|differential_phase|differential_propagation_phase/i.test(name)) return true;
+  const u = units?.trim().toLowerCase();
+  return (
+    (u === 'deg' || u === 'degree' || u === 'degrees' || u === '°' || u === 'rad') && /phase/i.test(name)
+  );
+}
+
 export function polarKind(name?: string, units?: string): PolarKind {
   if (isZdrName(name, units)) return 'zdr';
   if (isKdpName(name, units)) return 'kdp';
+  if (isPhidpName(name, units)) return 'phidp';
   if (isVelName(name, units)) return 'vel';
   if (isRhohvName(name, units)) return 'rhohv';
   return 'dbz';
@@ -661,6 +754,7 @@ export const POLAR_SCALES: Record<PolarKind, { min: number; max: number; thresho
   dbz: { min: 0, max: 60, threshold: 40 },
   zdr: ZDR_SCALE,
   kdp: KDP_SCALE,
+  phidp: PHIDP_SCALE,
   vel: VEL_SCALE,
   rhohv: RHOHV_SCALE,
 };
@@ -757,6 +851,32 @@ export const POLAR_META: Record<PolarKind, PolarFieldMeta> = {
       binSize: 0.25,
       lo: -0.5,
       hi: 2.5,
+    },
+  },
+  phidp: {
+    kind: 'phidp',
+    shortName: 'PHIDP',
+    label: 'Differential Phase (ΦDP)',
+    provenanceName: 'differential_phase',
+    units: '°',
+    diffUnits: 'Δ°',
+    diffScale: { min: -45, max: 45 },
+    decimals: 1,
+    decimalScale: false,
+    scaleStep: 5,
+    minGap: 5,
+    minLimit: -180,
+    maxLimit: 360,
+    thresholdMin: 0,
+    thresholdMax: 360,
+    thresholdStep: 5,
+    note: 'Raw differential phase (°) · [0°–180°) packed in MBL-RADAR',
+    dist: {
+      title: 'Differential phase distribution',
+      binLabel: '15° bins',
+      binSize: 15,
+      lo: 0,
+      hi: 180,
     },
   },
   vel: {

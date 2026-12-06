@@ -138,6 +138,9 @@ export default function RainfallAnalysis({ archiveDays, service, onOpenLibrary, 
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Could not load archive catalog'))))
       .then((cat: ArchiveCatalog) => {
         setCatalog(cat);
+        setTimeseries(null);
+        setAccumulation(null);
+        setRegional(null);
         const busiest = cat.volumes.reduce(
           (best, v, i) =>
             (v.stats.area_35_km2 ?? 0) > (cat.volumes[best]?.stats.area_35_km2 ?? -1) ? i : best,
@@ -235,6 +238,7 @@ export default function RainfallAnalysis({ archiveDays, service, onOpenLibrary, 
   useEffect(() => {
     if (view !== 'accumulation' || !selectedDate || !catalog) return;
     if (endIndex <= startIndex) {
+      setAccumulation(null);
       setAccError('Select a time interval spanning at least 2 volumes for trapezoidal accumulation.');
       return;
     }
@@ -419,7 +423,6 @@ export default function RainfallAnalysis({ archiveDays, service, onOpenLibrary, 
             {boundaryTag(tz, activeVol.start, catalog.date)}
           </span>
         )}
-        <span className="data-badge observed">Gauge validated: No</span>
         <div className="dataset-actions">
           <CalendarDropdown
             availableDates={archiveDays.map((d) => d.date)}
@@ -445,6 +448,7 @@ export default function RainfallAnalysis({ archiveDays, service, onOpenLibrary, 
           setEndIndex={setEndIndex}
           windowPreset={windowPreset}
           onSelectWindowPreset={applyWindowPreset}
+          onCustomRange={() => setWindowPreset('custom')}
           maxGapMinutes={maxGapMinutes}
           setMaxGapMinutes={setMaxGapMinutes}
           displayMin={displayMin}

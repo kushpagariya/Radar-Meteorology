@@ -6,6 +6,7 @@ import {
   demoScan,
   histogram,
   nearestGate,
+  PHIDP_PALETTE,
   POLAR_META,
   rainRate,
   scanStats,
@@ -47,8 +48,8 @@ export default function Insights({
   const hasEchoDist = kind === 'rhohv' && Boolean(rhoMeta?.dbz_valid);
   const activeEchoScope = hasEchoDist && distScope === 'echo';
   const stats = useMemo(
-    () => (scan ? scanStats(scan, state.threshold, absThreshold) : null),
-    [scan, state.threshold, absThreshold],
+    () => (scan ? scanStats(scan, state.threshold, absThreshold, kind === 'phidp') : null),
+    [scan, state.threshold, absThreshold, kind],
   );
   const bins = useMemo(
     () =>
@@ -129,13 +130,15 @@ export default function Insights({
               ? 'Maximum ZDR'
               : kind === 'kdp'
                 ? 'Maximum KDP'
-                : kind === 'rhohv'
-                  ? 'Overall ρHV (all decoded gates)'
-                  : kind === 'vel'
-                    ? 'Velocity range (min / max)'
-                    : isMaxZ
-                      ? 'Column max Z'
-                      : 'Maximum reflectivity'}
+                : kind === 'phidp'
+                  ? 'Maximum differential phase'
+                  : kind === 'rhohv'
+                    ? 'Overall ρHV (all decoded gates)'
+                    : kind === 'vel'
+                      ? 'Velocity range (min / max)'
+                      : isMaxZ
+                        ? 'Column max Z'
+                        : 'Maximum reflectivity'}
           </span>
           <strong>
             {kind === 'vel' || kind === 'rhohv' ? (
@@ -159,6 +162,7 @@ export default function Insights({
                 {stats?.max.toFixed(meta.decimals) ?? '—'}{' '}
                 <small>
                   {meta.units}
+                  {kind === 'phidp' && stats ? ` · min ${stats.min.toFixed(meta.decimals)}°` : ''}
                   {isMaxZ && scan.maxz?.storm_peak_height_km != null
                     ? ` · at ${scan.maxz.storm_peak_height_km} km`
                     : ''}
@@ -174,16 +178,18 @@ export default function Insights({
                 ? 'Mean ZDR'
                 : kind === 'kdp'
                   ? 'Mean KDP'
-                  : kind === 'rhohv'
-                    ? rhoEcho
-                      ? 'Mean ρHV (valid DBZ echoes)'
-                      : 'Overall mean ρHV (all gates)'
-                    : 'Mean radial velocity'}
+                  : kind === 'phidp'
+                    ? 'Mean differential phase'
+                    : kind === 'rhohv'
+                      ? rhoEcho
+                        ? 'Mean ρHV (valid DBZ echoes)'
+                        : 'Overall mean ρHV (all gates)'
+                      : 'Mean radial velocity'}
             </span>
             <strong>
               {kind === 'rhohv' && rhoEcho
                 ? `${rhoEcho.mean?.toFixed(meta.decimals) ?? '—'}`
-                : `${stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : 2) ?? '—'}`}{' '}
+                : `${stats?.mean.toFixed(kind === 'rhohv' || kind === 'phidp' ? meta.decimals : 2) ?? '—'}`}{' '}
               <small>
                 {meta.units} ·{' '}
                 {kind === 'rhohv' && rhoEcho
@@ -192,9 +198,11 @@ export default function Insights({
                         ? ` · DBZ ≥ 20: ${rho20.mean.toFixed(meta.decimals)} (med ${rho20.median?.toFixed(meta.decimals) ?? '—'})`
                         : ''
                     }`
-                  : kind === 'vel' && scan?.nyquist_velocity
-                    ? `Nyquist ±${scan.nyquist_velocity} m/s`
-                    : meta.note}
+                  : kind === 'phidp' && stats
+                    ? `med ${stats.median.toFixed(meta.decimals)}° · ${stats.circular ? 'circular mean (mod 180°)' : meta.note}`
+                    : kind === 'vel' && scan?.nyquist_velocity
+                      ? `Nyquist ±${scan.nyquist_velocity} m/s`
+                      : meta.note}
               </small>
             </strong>
           </div>
@@ -223,10 +231,12 @@ export default function Insights({
         <div>
           <span>
             {state.threshold !== null
-              ? `${kind === 'vel' ? 'Wind area |v|' : 'Echo area'} ≥ ${state.threshold} ${meta.units}`
+              ? `${kind === 'vel' ? 'Wind area |v|' : kind === 'phidp' ? 'Phase area ΦDP' : 'Echo area'} ≥ ${state.threshold} ${meta.units}`
               : kind === 'rhohv'
                 ? 'Valid RHOHV gates'
-                : 'Valid gates'}
+                : kind === 'phidp'
+                  ? 'Valid PHIDP gates'
+                  : 'Valid gates'}
           </span>
           <strong>
             {state.threshold !== null ? (
@@ -310,11 +320,13 @@ export default function Insights({
                 ? 'its differential reflectivity (dB)'
                 : kind === 'kdp'
                   ? 'its specific differential phase (°/km)'
-                  : kind === 'rhohv'
-                    ? 'its correlation coefficient (ρHV)'
-                    : kind === 'vel'
-                      ? 'its radial Doppler velocity (m/s)'
-                      : `how its ${units === 'dBZ' ? 'reflectivity' : 'rain rate'} changes through time`}
+                  : kind === 'phidp'
+                    ? 'its differential phase (°)'
+                    : kind === 'rhohv'
+                      ? 'its correlation coefficient (ρHV)'
+                      : kind === 'vel'
+                        ? 'its radial Doppler velocity (m/s)'
+                        : `how its ${units === 'dBZ' ? 'reflectivity' : 'rain rate'} changes through time`}
               , and the cross-section will follow its azimuth.
             </p>
           )}
@@ -343,7 +355,7 @@ export default function Insights({
               units={meta.units}
               min={dist.lo}
               max={kind === 'dbz' ? 60 : dist.hi}
-              palette={kind === 'vel' ? VELOCITY_PALETTE : undefined}
+              palette={kind === 'vel' ? VELOCITY_PALETTE : kind === 'phidp' ? PHIDP_PALETTE : undefined}
               label={
                 kind === 'rhohv'
                   ? activeEchoScope
@@ -371,8 +383,12 @@ export default function Insights({
               )
             ) : (
               <>
-                Mean {stats?.mean.toFixed(kind === 'rhohv' ? meta.decimals : dualPol ? 2 : 1) ?? '—'}{' '}
-                {meta.units} · {stats?.coverage.toFixed(0) ?? '—'}% of gates carry echo
+                Mean{' '}
+                {stats?.mean.toFixed(
+                  kind === 'rhohv' || kind === 'phidp' ? meta.decimals : dualPol ? 2 : 1,
+                ) ?? '—'}{' '}
+                {meta.units} · {stats?.coverage.toFixed(0) ?? '—'}% of gates{' '}
+                {kind === 'phidp' ? 'have valid phase' : 'carry echo'}
               </>
             )}
           </p>
