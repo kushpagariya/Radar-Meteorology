@@ -172,15 +172,15 @@ export default function Plot({
       ctx.globalAlpha = 1;
 
       if (rings) {
-        ctx.strokeStyle = dark ? 'rgba(142, 162, 157, 0.28)' : '#657f7c50';
-        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = dark ? 'rgba(142, 162, 157, 0.3)' : 'rgba(54, 79, 75, 0.34)';
+        ctx.lineWidth = 0.8;
         for (let i = 1; i <= 4; i++) {
           ctx.beginPath();
           ctx.arc(cx, cy, (radius * i) / 4, 0, Math.PI * 2);
           ctx.stroke();
           if (!compact) {
-            ctx.fillStyle = dark ? '#9bb0aa' : '#4f6563';
-            ctx.font = '12px "DM Sans", sans-serif';
+            ctx.fillStyle = dark ? '#9bb0aa' : '#314946';
+            ctx.font = '500 12px "DM Sans", sans-serif';
             ctx.fillText(formatDistance((range * i) / 4), cx + 8, cy - (radius * i) / 4 + 14);
           }
         }
@@ -232,26 +232,27 @@ export default function Plot({
       if (keyboardProbe.current && probe) marker(probe, 'probe');
 
       if (!compact) {
-        ctx.font = '12px "DM Sans", sans-serif';
-        ctx.fillStyle = dark ? '#9bb0aa' : '#49635e';
+        ctx.font = '600 12px "DM Sans", sans-serif';
+        ctx.fillStyle = dark ? '#a8bbb5' : '#2a423f';
         ctx.textAlign = 'center';
         ctx.fillText('N', cx, cy - radius - 15);
         ctx.fillText('S', cx, cy + radius + 22);
         ctx.fillText('W', cx - radius - 18, cy + 4);
         ctx.fillText('E', cx + radius + 18, cy + 4);
         ctx.textAlign = 'left';
+        ctx.font = '500 12px "DM Sans", sans-serif';
         if (map && Number.isFinite(scan.latitude) && Number.isFinite(scan.longitude)) {
           PLACES.forEach(([name, lat, lon]) => {
             const [east, north] = offsetKm(scan.latitude, scan.longitude, lat, lon);
             const [x, y] = km(east, north);
             if (x < -80 || x > w + 10 || y < 0 || y > h + 10) return;
-            ctx.fillStyle = dark ? '#9bb0aa' : '#51625b';
+            ctx.fillStyle = dark ? '#9bb0aa' : '#334b48';
             ctx.beginPath();
             ctx.arc(x, y, 2.5, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = dark ? 'rgba(16, 29, 34, 0.88)' : '#f5f7f1e0';
+            ctx.fillStyle = dark ? 'rgba(16, 29, 34, 0.9)' : 'rgba(255, 255, 255, 0.9)';
             ctx.fillRect(x + 5, y - 14, ctx.measureText(name).width + 8, 19);
-            ctx.fillStyle = dark ? '#c8d6d2' : '#51625b';
+            ctx.fillStyle = dark ? '#c8d6d2' : '#243c39';
             ctx.fillText(name, x + 9, y);
           });
         }

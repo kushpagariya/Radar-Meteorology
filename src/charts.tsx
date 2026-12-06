@@ -81,10 +81,10 @@ export function CrossSection({
         Y = (km: number) => pad.t + ph - (km / topKm) * ph;
 
       // Grid
-      ctx.strokeStyle = dark ? '#1e3138' : '#dfe6dd';
+      ctx.strokeStyle = dark ? '#1e3138' : '#cfd9cd';
       ctx.lineWidth = 1;
-      ctx.font = '11px "DM Sans", sans-serif';
-      ctx.fillStyle = dark ? '#9bb0aa' : '#5c6a64';
+      ctx.font = '500 11px "DM Sans", sans-serif';
+      ctx.fillStyle = dark ? '#9bb0aa' : '#354b47';
       for (let k = 0; k <= topKm; k += topKm > 8 ? 2 : 1) {
         ctx.beginPath();
         ctx.moveTo(pad.l, Y(k));
@@ -468,10 +468,10 @@ export function QvpChart({
       const Y = (km: number) => pad.t + ph - (km / topKm) * ph;
 
       // Height grid
-      ctx.strokeStyle = dark ? '#1e3138' : '#dfe6dd';
+      ctx.strokeStyle = dark ? '#1e3138' : '#cfd9cd';
       ctx.lineWidth = 1;
-      ctx.font = '11px "DM Sans", sans-serif';
-      ctx.fillStyle = dark ? '#9bb0aa' : '#5c6a64';
+      ctx.font = '500 11px "DM Sans", sans-serif';
+      ctx.fillStyle = dark ? '#9bb0aa' : '#354b47';
       for (let k = 0; k <= topKm; k += 2) {
         ctx.beginPath();
         ctx.moveTo(pad.l, Y(k));
@@ -490,7 +490,7 @@ export function QvpChart({
         for (let i = 0; i <= 4; i++) {
           const val = min + ((max - min) * i) / 4;
           const x = Xv(val);
-          ctx.strokeStyle = dark ? '#1e3138' : '#dfe6dd';
+          ctx.strokeStyle = dark ? '#1e3138' : '#cfd9cd';
           ctx.beginPath();
           ctx.moveTo(x, pad.t);
           ctx.lineTo(x, pad.t + ph);
@@ -547,7 +547,7 @@ export function QvpChart({
         ctx.globalAlpha = 1;
 
         // Time axis ticks
-        ctx.fillStyle = dark ? '#9bb0aa' : '#5c6a64';
+        ctx.fillStyle = dark ? '#9bb0aa' : '#354b47';
         ctx.textAlign = 'center';
         if (qvp.date) {
           for (let hr = 0; hr <= 24; hr += 3) {
