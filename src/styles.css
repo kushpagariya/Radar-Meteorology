@@ -3829,3 +3829,359 @@ select:focus-visible {
   gap: 5px;
   padding: 6px 8px;
 }
+
+/* ==========================================================================
+   Rainfall Analysis workspace module
+   ========================================================================== */
+
+.rainfall-controls .rain-subbox {
+  padding: 10px 11px;
+  margin-bottom: 14px;
+  background: #f5f8f2;
+  border: 1px solid #cfd9cc;
+  border-radius: 5px;
+}
+.rainfall-controls .rain-subbox label:last-child {
+  margin-bottom: 0;
+}
+.rain-calib-note {
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  border-radius: 4px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.rain-warning-banner {
+  margin: 10px 16px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  font-size: 12px;
+  font-weight: 500;
+}
+.rain-details {
+  margin-bottom: 12px;
+  border: 1px solid #cfd9cc;
+  border-radius: 5px;
+  padding: 8px 10px;
+  background: #f8faf6;
+}
+.rain-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #162b2a;
+}
+.rain-details-body {
+  margin-top: 12px;
+}
+.rain-class-editor {
+  display: grid;
+  gap: 6px;
+}
+.rain-class-row {
+  display: grid;
+  grid-template-columns: 12px 1fr 72px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #2f4642;
+}
+.rain-class-row i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(22, 43, 42, 0.18);
+}
+.rain-class-row input {
+  margin-top: 0 !important;
+  min-height: 28px !important;
+  padding: 4px 6px !important;
+}
+.rain-gate-inspector {
+  padding: 12px 18px;
+  border-top: 1px solid #cfd9cc;
+  background: #f7faf4;
+}
+.rain-gate-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+.rain-gate-grid span,
+.rain-cmp-stats span,
+.rain-prov-grid span {
+  display: block;
+  font-size: 10px;
+  font-weight: 500;
+  color: #4b5e58;
+  margin-bottom: 3px;
+}
+.rain-gate-grid strong,
+.rain-cmp-stats strong,
+.rain-prov-grid strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #162b2a;
+  font-variant-numeric: tabular-nums;
+}
+.rain-gate-placeholder {
+  margin: 0;
+  font-size: 12px;
+  color: #4b5e58;
+}
+.rain-cmp-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  padding: 14px 18px;
+  border-top: 1px solid #cfd9cc;
+  background: #fbfcf9;
+}
+.rain-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 14px;
+}
+.rain-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 0 16px;
+}
+.rain-panel-card {
+  margin: 0 16px;
+  padding: 14px 16px;
+  border: 1px solid #cfd9cc;
+  border-radius: 6px;
+  background: #ffffff;
+}
+.rain-two-col > .rain-panel-card {
+  margin: 0;
+}
+.rain-panel-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.rain-panel-card header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #162b2a;
+}
+.rain-panel-card header span {
+  font-size: 11px;
+  color: #4b5e58;
+}
+.rain-wide-svg {
+  max-height: 250px;
+}
+.rain-stat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.rain-stat-pills span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #162b2a;
+  background: #eef3eb;
+  border: 1px solid #c9d5c6;
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.rain-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 6px;
+  border: 1px solid rgba(22, 43, 42, 0.2);
+}
+.rain-compact-table th,
+.rain-compact-table td {
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+.rain-inline-check {
+  margin: 0 !important;
+  font-size: 12px;
+  font-weight: 500;
+}
+.rain-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.rain-loading-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #1d5d64;
+  margin-left: auto;
+}
+.rain-inline-field label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.rain-inline-field input {
+  width: 110px;
+  padding: 4px 8px;
+  border: 1px solid #b9c8b7;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.rain-cat-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 96px;
+  padding: 6px;
+  background: #f5f8f2;
+  border: 1px solid #cfd9cc;
+  border-radius: 5px;
+  overflow-x: auto;
+}
+.rain-cat-col {
+  flex: 1;
+  min-width: 6px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.rain-cat-col.current {
+  outline: 1.5px solid #162b2a;
+}
+.rain-cat-col span {
+  display: block;
+  width: 100%;
+}
+.rain-cat-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: #2f4642;
+}
+.rain-region-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+.rain-region-inputs label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #2f4642;
+}
+.rain-region-inputs input {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid #b9c8b7;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 12px;
+}
+.rain-kv-list {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+}
+.rain-kv-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e4ebe0;
+}
+.rain-kv-list > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.rain-kv-list dt {
+  color: #4b5e58;
+}
+.rain-kv-list dd {
+  margin: 0;
+  font-weight: 600;
+  color: #162b2a;
+  font-variant-numeric: tabular-nums;
+}
+.rain-card-wide {
+  grid-column: 1 / -1;
+}
+.rain-prov-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+  margin-top: 6px;
+}
+
+.dashboard[data-theme='dark'] .rainfall-controls .rain-subbox,
+.dashboard[data-theme='dark'] .rain-details,
+.dashboard[data-theme='dark'] .rain-gate-inspector,
+.dashboard[data-theme='dark'] .rain-cmp-stats,
+.dashboard[data-theme='dark'] .rain-panel-card,
+.dashboard[data-theme='dark'] .rain-cat-bars {
+  background: #0e1a1f;
+  border-color: #20343a;
+}
+.dashboard[data-theme='dark'] .rain-details summary,
+.dashboard[data-theme='dark'] .rain-gate-grid strong,
+.dashboard[data-theme='dark'] .rain-cmp-stats strong,
+.dashboard[data-theme='dark'] .rain-prov-grid strong,
+.dashboard[data-theme='dark'] .rain-panel-card header h3,
+.dashboard[data-theme='dark'] .rain-kv-list dd,
+.dashboard[data-theme='dark'] .rain-stat-pills span {
+  color: #e7f0ed;
+}
+.dashboard[data-theme='dark'] .rain-stat-pills span {
+  background: #142429;
+  border-color: #263d44;
+}
+.dashboard[data-theme='dark'] .rain-region-inputs input,
+.dashboard[data-theme='dark'] .rain-inline-field input,
+.dashboard[data-theme='dark'] .rain-panel-card select {
+  background: #0b1519;
+  border-color: #263d44;
+  color: #e7f0ed;
+}
+.dashboard[data-theme='dark'] .rain-kv-list > div {
+  border-bottom-color: #1b2e35;
+}
+.dashboard[data-theme='dark'] .rain-calib-note,
+.dashboard[data-theme='dark'] .rain-warning-banner {
+  background: rgba(180, 83, 9, 0.2);
+  border-color: #d97706;
+  color: #fcd34d;
+}
+
+@media (max-width: 900px) {
+  .rain-gate-grid,
+  .rain-cmp-stats,
+  .rain-two-col,
+  .rain-prov-grid {
+    grid-template-columns: 1fr;
+  }
+}

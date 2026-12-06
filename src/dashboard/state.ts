@@ -1,6 +1,6 @@
 import { DEMO_RANGE_KM, POLAR_SCALES, polarKind, ZR_PRESETS, type Field, type Gate } from '../data';
 
-export type Page = 'workspace' | 'library' | 'methods';
+export type Page = 'workspace' | 'rainfall' | 'library' | 'methods';
 export type View = 'ppi' | 'map' | 'section' | 'maxz' | 'qvp' | 'compare' | 'accum';
 export const VIEWS: View[] = ['ppi', 'map', 'section', 'maxz', 'qvp', 'compare', 'accum'];
 
@@ -53,7 +53,9 @@ export function parseRoute(hash: string): { page: Page; params: URLSearchParams 
     ? 'methods'
     : path.endsWith('/library')
       ? 'library'
-      : 'workspace';
+      : path.endsWith('/rainfall')
+        ? 'rainfall'
+        : 'workspace';
   return { page, params: new URLSearchParams(query) };
 }
 

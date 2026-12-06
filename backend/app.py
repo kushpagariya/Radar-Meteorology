@@ -15,6 +15,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from .archive import Archive
 from .pipeline import DEFAULT_OUT, ingest
+from .rainfall_analysis import (
+    accumulation_analysis,
+    compare_algorithms,
+    distribution_analysis,
+    estimate_single,
+    export_gate_csv_rows,
+    invalidate_rainfall_caches,
+    metadata_payload,
+    phase_ray_profile,
+    regional_analysis,
+    timeseries_analysis,
+)
 from .science import VERSION, compute_max_z, compute_qvp_single, inspect_netcdf, integrate, rainfall, read_scan
 from .time_utils import localize_payload
 
@@ -179,6 +191,7 @@ def delete_file(file_id: str):
         if not record:
             raise HTTPException(404, 'File not found in this local session.')
         record['_path'].unlink(missing_ok=True)
+    invalidate_rainfall_caches()
     return {'removed': file_id}
 
 
@@ -332,3 +345,215 @@ def archive_accumulation(date: str, a: float = Query(200, ge=1, le=2000), b: flo
 def archive_gate(date: str, az: float = Query(..., ge=0, le=360), range_km: float = Query(..., ge=0, le=500),
                  tz: Literal['UTC', 'IST'] = Query('UTC')):
     return _archive_call(archive.gate_series, date, az, range_km, tz)
+
+
+# --- Scientific Rainfall Estimation & Polarimetric Analysis API --------------------------------------------
+
+class RainfallBaseRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    date: str | None = None
+    volume_index: int | None = Field(default=None, ge=0)
+    sweep: int = Field(default=0, ge=0, le=31)
+    file_id: str | None = None
+    tz: Literal['UTC', 'IST'] = 'UTC'
+    config: dict | None = None
+
+
+class RainfallCompareRequest(RainfallBaseRequest):
+    config_a: dict | None = None
+    config_b: dict | None = None
+
+
+class RainfallDistributionRequest(RainfallBaseRequest):
+    subset_mode: Literal['qc', 'all_valid', 'range', 'region'] = 'qc'
+    range_min_km: float | None = Field(default=None, ge=0)
+    range_max_km: float | None = Field(default=None, gt=0)
+    region: dict | None = None
+
+
+class RainfallPhaseProfileRequest(RainfallBaseRequest):
+    azimuth_deg: float | None = Field(default=None, ge=0, le=360)
+
+
+class RainfallGateExportRequest(RainfallBaseRequest):
+    include_missing: bool = False
+    max_rows: int = Field(default=120000, ge=100, le=250000)
+
+
+class RainfallTimeSeriesRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    date: str
+    sweep: int = Field(default=0, ge=0, le=31)
+    start_index: int | None = Field(default=None, ge=0)
+    end_index: int | None = Field(default=None, ge=0)
+    start_time: str | None = None
+    end_time: str | None = None
+    tz: Literal['UTC', 'IST'] = 'UTC'
+    config: dict | None = None
+    region: dict | None = None
+
+
+class RainfallAccumulationRequest(RainfallTimeSeriesRequest):
+    max_gap_minutes: float = Field(default=15.0, gt=0, le=1440)
+    min_coverage_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
+
+
+class RainfallRegionRequest(RainfallAccumulationRequest):
+    volume_index: int | None = Field(default=None, ge=0)
+    region_a: dict
+    region_b: dict | None = None
+
+
+def _run_rainfall_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except KeyError:
+        raise HTTPException(404, 'Archive day not found. Import radar data first.')
+    except IndexError:
+        raise HTTPException(404, 'Selected volume index is outside this day.')
+    except FileNotFoundError as exc:
+        raise HTTPException(410, str(exc))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get('/api/analysis/rainfall/metadata')
+def rainfall_metadata(tz: Literal['UTC', 'IST'] = Query('UTC')):
+    return metadata_payload(archive, records, tz)
+
+
+@app.post('/api/analysis/rainfall/estimate')
+def rainfall_estimate(body: RainfallBaseRequest):
+    return _run_rainfall_call(
+        estimate_single,
+        archive,
+        records,
+        date=body.date,
+        volume_index=body.volume_index,
+        sweep=body.sweep,
+        file_id=body.file_id,
+        config=body.config,
+        tz=body.tz,
+    )
+
+
+@app.post('/api/analysis/rainfall/compare')
+def rainfall_compare(body: RainfallCompareRequest):
+    return _run_rainfall_call(
+        compare_algorithms,
+        archive,
+        records,
+        date=body.date,
+        volume_index=body.volume_index,
+        sweep=body.sweep,
+        file_id=body.file_id,
+        config_a=body.config_a or body.config,
+        config_b=body.config_b,
+        tz=body.tz,
+    )
+
+
+@app.post('/api/analysis/rainfall/distribution')
+def rainfall_distribution(body: RainfallDistributionRequest):
+    return _run_rainfall_call(
+        distribution_analysis,
+        archive,
+        records,
+        date=body.date,
+        volume_index=body.volume_index,
+        sweep=body.sweep,
+        file_id=body.file_id,
+        config=body.config,
+        subset_mode=body.subset_mode,
+        range_min_km=body.range_min_km,
+        range_max_km=body.range_max_km,
+        region=body.region,
+    )
+
+
+@app.post('/api/analysis/rainfall/phase-profile')
+def rainfall_phase_profile(body: RainfallPhaseProfileRequest):
+    return _run_rainfall_call(
+        phase_ray_profile,
+        archive,
+        records,
+        date=body.date,
+        volume_index=body.volume_index,
+        sweep=body.sweep,
+        file_id=body.file_id,
+        azimuth_deg=body.azimuth_deg,
+        config=body.config,
+        tz=body.tz,
+    )
+
+
+@app.post('/api/analysis/rainfall/gates')
+def rainfall_gates(body: RainfallGateExportRequest):
+    return _run_rainfall_call(
+        export_gate_csv_rows,
+        archive,
+        records,
+        date=body.date,
+        volume_index=body.volume_index,
+        sweep=body.sweep,
+        file_id=body.file_id,
+        config=body.config,
+        tz=body.tz,
+        include_missing=body.include_missing,
+        max_rows=body.max_rows,
+    )
+
+
+@app.post('/api/analysis/rainfall/timeseries')
+def rainfall_timeseries(body: RainfallTimeSeriesRequest):
+    return _run_rainfall_call(
+        timeseries_analysis,
+        archive,
+        date=body.date,
+        sweep=body.sweep,
+        start_index=body.start_index,
+        end_index=body.end_index,
+        start_time=body.start_time,
+        end_time=body.end_time,
+        config=body.config,
+        region=body.region,
+        tz=body.tz,
+    )
+
+
+@app.post('/api/analysis/rainfall/accumulation')
+def rainfall_accumulation(body: RainfallAccumulationRequest):
+    return _run_rainfall_call(
+        accumulation_analysis,
+        archive,
+        date=body.date,
+        sweep=body.sweep,
+        start_index=body.start_index,
+        end_index=body.end_index,
+        start_time=body.start_time,
+        end_time=body.end_time,
+        max_gap_minutes=body.max_gap_minutes,
+        min_coverage_fraction=body.min_coverage_fraction,
+        config=body.config,
+        tz=body.tz,
+    )
+
+
+@app.post('/api/analysis/rainfall/region')
+def rainfall_region(body: RainfallRegionRequest):
+    return _run_rainfall_call(
+        regional_analysis,
+        archive,
+        date=body.date,
+        sweep=body.sweep,
+        volume_index=body.volume_index,
+        start_index=body.start_index,
+        end_index=body.end_index,
+        start_time=body.start_time,
+        end_time=body.end_time,
+        max_gap_minutes=body.max_gap_minutes,
+        region_a=body.region_a,
+        region_b=body.region_b,
+        config=body.config,
+        tz=body.tz,
+    )

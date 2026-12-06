@@ -54,6 +54,8 @@ class Archive:
             _sweeps.clear()
             _maxz.clear()
             _qvp.clear()
+        from .rainfall_analysis import invalidate_rainfall_caches
+        invalidate_rainfall_caches()
 
     def _catalog_path(self, date):
         hits = sorted(self.root.glob(f'*/{date}/catalog.json'))

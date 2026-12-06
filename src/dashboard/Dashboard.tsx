@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
   ChevronDown,
   CircleHelp,
+  CloudRain,
   Download,
   FileText,
   FolderOpen,
@@ -56,17 +57,22 @@ import { boundaryTag, clockIn, useTimeZone } from './timeZone';
 import { archiveMaxzUrl, archiveSweepUrl, clearScanCache, fetchScanCached, getCachedScan } from './scanCache';
 import { useBackend, type Uploaded } from './useBackend';
 
+const RainfallAnalysis = lazy(() => import('../rainfall/RainfallAnalysis'));
+
 const PAGES: { id: Page; label: string; icon: typeof Radar }[] = [
   { id: 'workspace', label: 'Dashboard', icon: Radar },
+  { id: 'rainfall', label: 'Rainfall Analysis', icon: CloudRain },
   { id: 'library', label: 'Data library', icon: FolderOpen },
 ];
 const PAGE_TITLES: Record<Page, string> = {
   workspace: 'Dashboard',
+  rainfall: 'Rainfall Analysis',
   library: 'Data library',
   methods: 'Data & methodology',
 };
 const PAGE_INTROS: Record<Page, string> = {
   workspace: 'View radar data by elevation, cross-section and time.',
+  rainfall: 'Polarimetric rain-rate estimation, phase QC, accumulation and regional analysis.',
   library: 'Upload radar files and open processed days.',
   methods: 'Data sources, methods and limitations.',
 };
@@ -883,6 +889,23 @@ export default function Dashboard({ page }: { page: Page }) {
                 </button>
               </p>
             </>
+          )}
+          {page === 'rainfall' && (
+            <Suspense
+              fallback={
+                <div className="workspace-empty">
+                  <p>Loading Rainfall Analysis workspace…</p>
+                </div>
+              }
+            >
+              <RainfallAnalysis
+                archiveDays={archiveDays}
+                uploads={uploads}
+                service={service}
+                onOpenLibrary={() => goTo('library')}
+                onOpenMethods={() => goTo('methods')}
+              />
+            </Suspense>
           )}
           {page === 'library' && (
             <Library
