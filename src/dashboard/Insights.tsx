@@ -6,6 +6,7 @@ import {
   demoScan,
   histogram,
   nearestGate,
+  POLAR_META,
   rainRate,
   scanStats,
   TIMES,
@@ -16,38 +17,7 @@ import {
   type Scan,
 } from '../data';
 import { dayOf, isDay, type ViewState } from './state';
-import { clockIn, useTimeZone } from './timeZone';
-
-const DIST_META: Record<
-  PolarKind,
-  { title: string; binLabel: string; binSize: number; lo: number; hi: number; unit: string }
-> = {
-  dbz: { title: 'Reflectivity distribution', binLabel: '5 dBZ bins', binSize: 5, lo: 0, hi: 65, unit: 'dBZ' },
-  zdr: {
-    title: 'Differential reflectivity distribution',
-    binLabel: '0.5 dB bins',
-    binSize: 0.5,
-    lo: -3,
-    hi: 6,
-    unit: 'dB',
-  },
-  kdp: {
-    title: 'Specific diff. phase distribution',
-    binLabel: '0.25 °/km bins',
-    binSize: 0.25,
-    lo: -0.5,
-    hi: 2.5,
-    unit: '°/km',
-  },
-  vel: {
-    title: 'Doppler velocity distribution',
-    binLabel: '2 m/s bins',
-    binSize: 2,
-    lo: -20,
-    hi: 20,
-    unit: 'm/s',
-  },
-};
+import { clockIn, dateTimeIn, useTimeZone } from './timeZone';
 
 export default function Insights({
   state,
@@ -70,7 +40,8 @@ export default function Insights({
   const demo = state.source === 'demo';
   const dualPol = kind !== 'dbz';
   const absThreshold = kind === 'vel';
-  const dist = DIST_META[kind];
+  const meta = POLAR_META[kind];
+  const dist = meta.dist;
   const stats = useMemo(
     () => (scan ? scanStats(scan, state.threshold, absThreshold) : null),
     [scan, state.threshold, absThreshold],
@@ -105,7 +76,10 @@ export default function Insights({
     const scans = demo ? TIMES.map((_, i) => demoScan(i, state.elevation)) : [scan];
     return scans.map((s, i) => {
       const v = valueAt(s, state.pin!);
-      return { label: demo ? TIMES[i] : 'This scan', value: v === null ? null : transform(v) };
+      return {
+        label: demo ? clockIn(tz, s.timestamp).slice(0, 5) : 'This scan',
+        value: v === null ? null : transform(v),
+      };
     });
   }, [state.pin, state.elevation, scan, demo, transform, day, dualPol, daySeries, pinKey, tz]);
 
@@ -121,7 +95,7 @@ export default function Insights({
       <div className="scan-summary">
         <div>
           <span>Scan timestamp</span>
-          <strong>{scan?.timestamp.replace('T', ' ').replace('Z', ' UTC') || '—'}</strong>
+          <strong>{scan?.timestamp ? dateTimeIn(tz, scan.timestamp) : '—'}</strong>
         </div>
         <div>
           <span>
@@ -139,13 +113,13 @@ export default function Insights({
             {kind === 'vel' ? (
               <>
                 {stats ? `${stats.min.toFixed(1)} / ${stats.max > 0 ? '+' : ''}${stats.max.toFixed(1)}` : '—'}{' '}
-                <small>{dist.unit}</small>
+                <small>{meta.units}</small>
               </>
             ) : (
               <>
-                {stats?.max.toFixed(kind === 'kdp' ? 2 : 1) ?? '—'}{' '}
+                {stats?.max.toFixed(meta.decimals) ?? '—'}{' '}
                 <small>
-                  {dist.unit}
+                  {meta.units}
                   {isMaxZ && scan.maxz?.storm_peak_height_km != null
                     ? ` · at ${scan.maxz.storm_peak_height_km} km`
                     : ''}
@@ -160,14 +134,10 @@ export default function Insights({
             <strong>
               {stats?.mean.toFixed(2) ?? '—'}{' '}
               <small>
-                {dist.unit} ·{' '}
-                {kind === 'zdr'
-                  ? '>0 oblate drops'
-                  : kind === 'kdp'
-                    ? '>0 heavy liquid rain'
-                    : scan?.nyquist_velocity
-                      ? `Nyquist ±${scan.nyquist_velocity} m/s`
-                      : '<0 inbound · >0 outbound'}
+                {meta.units} ·{' '}
+                {kind === 'vel' && scan?.nyquist_velocity
+                  ? `Nyquist ±${scan.nyquist_velocity} m/s`
+                  : meta.note}
               </small>
             </strong>
           </div>
@@ -196,7 +166,7 @@ export default function Insights({
         <div>
           <span>
             {state.threshold !== null
-              ? `${kind === 'vel' ? 'Wind area |v|' : 'Echo area'} ≥ ${state.threshold} ${dist.unit}`
+              ? `${kind === 'vel' ? 'Wind area |v|' : 'Echo area'} ≥ ${state.threshold} ${meta.units}`
               : 'Valid gates'}
           </span>
           <strong>
@@ -250,7 +220,7 @@ export default function Insights({
                 <p className="insight-empty">
                   {series[0]?.value == null
                     ? 'No data'
-                    : `${series[0].value.toFixed(kind === 'kdp' ? 2 : 1)} ${units}${
+                    : `${series[0].value.toFixed(meta.decimals)} ${units}${
                         kind === 'vel' && series[0].value !== 0
                           ? series[0].value < 0
                             ? ' (inbound)'
@@ -288,7 +258,7 @@ export default function Insights({
               bins={bins}
               threshold={state.threshold}
               absThreshold={absThreshold}
-              units={dist.unit}
+              units={meta.units}
               min={dist.lo}
               max={kind === 'dbz' ? 60 : dist.hi}
               palette={kind === 'vel' ? VELOCITY_PALETTE : undefined}
@@ -298,7 +268,7 @@ export default function Insights({
             <p className="insight-empty">No scan.</p>
           )}
           <p className="insight-meta">
-            Mean {stats?.mean.toFixed(dualPol ? 2 : 1) ?? '—'} {dist.unit} ·{' '}
+            Mean {stats?.mean.toFixed(dualPol ? 2 : 1) ?? '—'} {meta.units} ·{' '}
             {stats?.coverage.toFixed(0) ?? '—'}% of gates carry echo
           </p>
         </section>

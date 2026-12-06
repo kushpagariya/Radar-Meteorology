@@ -560,7 +560,7 @@ export const SOURCE_FIELDS: Record<string, string> = {
   DBZV: 'DBZV · vertical channel',
   DBZE: 'DBZE · enhanced',
   ZDR: 'ZDR · differential reflectivity',
-  KDP: 'KDP · specific diff. phase',
+  KDP: 'KDP – Specific Differential Phase',
   VEL: 'VEL · Doppler velocity',
 };
 export const DBZ_FIELDS = SOURCE_FIELDS;
@@ -577,7 +577,14 @@ export function isZdrName(name?: string, units?: string) {
 
 export function isKdpName(name?: string, units?: string) {
   const u = units?.trim().toLowerCase();
-  if (u === '°/km' || u === 'deg/km' || u === 'degrees/km' || u === 'deg km-1' || u === 'degree/km')
+  if (
+    u === '°/km' ||
+    u === 'deg/km' ||
+    u === 'degrees/km' ||
+    u === 'deg km-1' ||
+    u === 'deg km^-1' ||
+    u === 'degree/km'
+  )
     return true;
   return !!name && /kdp|specific_differential_phase/i.test(name);
 }
@@ -585,11 +592,11 @@ export function isKdpName(name?: string, units?: string) {
 export function isVelName(name?: string, units?: string) {
   const u = units?.trim().toLowerCase();
   if (
-    (u === 'm/s' || u === 'm s-1' || u === 'meters/second' || u === 'meter/second') &&
+    (u === 'm/s' || u === 'm s-1' || u === 'm s^-1' || u === 'meters/second' || u === 'meter/second') &&
     !/width/i.test(name ?? '')
   )
     return true;
-  return !!name && /\b(vel|vrad|vr)\b|velocity/i.test(name);
+  return !!name && /\b(vel|vrad|vr|dop|doppler)\b|velocity/i.test(name);
 }
 
 export function polarKind(name?: string, units?: string): PolarKind {
@@ -606,13 +613,138 @@ export const POLAR_SCALES: Record<PolarKind, { min: number; max: number; thresho
   vel: VEL_SCALE,
 };
 
-/** "12:00 UTC" from an ISO timestamp. */
+export type PolarFieldMeta = {
+  kind: PolarKind;
+  shortName: string;
+  label: string;
+  provenanceName: string;
+  units: string;
+  diffUnits: string;
+  diffScale: { min: number; max: number };
+  decimals: number;
+  decimalScale: boolean;
+  minLimit: number;
+  maxLimit: number;
+  thresholdMin: number;
+  thresholdMax: number;
+  thresholdStep: number;
+  note: string;
+  dist: { title: string; binLabel: string; binSize: number; lo: number; hi: number };
+};
+
+export const POLAR_META: Record<PolarKind, PolarFieldMeta> = {
+  dbz: {
+    kind: 'dbz',
+    shortName: 'DBZ',
+    label: 'Reflectivity',
+    provenanceName: 'reflectivity',
+    units: 'dBZ',
+    diffUnits: 'ΔdBZ',
+    diffScale: { min: -20, max: 20 },
+    decimals: 1,
+    decimalScale: false,
+    minLimit: -40,
+    maxLimit: 100,
+    thresholdMin: -20,
+    thresholdMax: 80,
+    thresholdStep: 5,
+    note: 'Equivalent reflectivity factor',
+    dist: { title: 'Reflectivity distribution', binLabel: '5 dBZ bins', binSize: 5, lo: 0, hi: 65 },
+  },
+  zdr: {
+    kind: 'zdr',
+    shortName: 'ZDR',
+    label: 'Differential reflectivity',
+    provenanceName: 'differential_reflectivity',
+    units: 'dB',
+    diffUnits: 'ΔdB',
+    diffScale: { min: -4, max: 4 },
+    decimals: 1,
+    decimalScale: true,
+    minLimit: -40,
+    maxLimit: 20,
+    thresholdMin: -10,
+    thresholdMax: 15,
+    thresholdStep: 0.5,
+    note: 'Drop shape (H/V ratio) · > 0 dB = oblate rain',
+    dist: {
+      title: 'Differential reflectivity distribution',
+      binLabel: '0.5 dB bins',
+      binSize: 0.5,
+      lo: -3,
+      hi: 6,
+    },
+  },
+  kdp: {
+    kind: 'kdp',
+    shortName: 'KDP',
+    label: 'Specific Differential Phase',
+    provenanceName: 'specific_differential_phase',
+    units: '°/km',
+    diffUnits: 'Δ°/km',
+    diffScale: { min: -2, max: 2 },
+    decimals: 2,
+    decimalScale: true,
+    minLimit: -40,
+    maxLimit: 40,
+    thresholdMin: -5,
+    thresholdMax: 20,
+    thresholdStep: 0.25,
+    note: 'Phase shift rate · high °/km = heavy liquid rain',
+    dist: {
+      title: 'Specific diff. phase distribution',
+      binLabel: '0.25 °/km bins',
+      binSize: 0.25,
+      lo: -0.5,
+      hi: 2.5,
+    },
+  },
+  vel: {
+    kind: 'vel',
+    shortName: 'VEL',
+    label: 'Doppler velocity',
+    provenanceName: 'radial_velocity',
+    units: 'm/s',
+    diffUnits: 'Δm/s',
+    diffScale: { min: -20, max: 20 },
+    decimals: 1,
+    decimalScale: false,
+    minLimit: -100,
+    maxLimit: 100,
+    thresholdMin: 0,
+    thresholdMax: 80,
+    thresholdStep: 2,
+    note: '< 0 inbound · > 0 outbound',
+    dist: { title: 'Doppler velocity distribution', binLabel: '2 m/s bins', binSize: 2, lo: -20, hi: 20 },
+  },
+};
+
+export type TimeZone = 'UTC' | 'IST';
+const IST_OFFSET_MS = 5.5 * 3600000;
+
+function shiftedIsoDate(iso: string, tz: TimeZone): Date | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms + (tz === 'IST' ? IST_OFFSET_MS : 0));
+}
+
+/** "12:00" in UTC from an ISO timestamp. */
 export function utcClock(iso: string) {
-  return new Date(iso).toISOString().slice(11, 16);
+  return shiftedIsoDate(iso, 'UTC')?.toISOString().slice(11, 16) ?? '--:--';
 }
 /** India Standard Time (UTC+05:30) clock for the same instant. */
 export function istClock(iso: string) {
-  return new Date(Date.parse(iso) + 5.5 * 3600000).toISOString().slice(11, 16);
+  return shiftedIsoDate(iso, 'IST')?.toISOString().slice(11, 16) ?? '--:--';
+}
+/** "YYYY-MM-DD" in the selected timezone (handles UTC/IST date boundaries). */
+export function dateInTz(iso: string, tz: TimeZone) {
+  return shiftedIsoDate(iso, tz)?.toISOString().slice(0, 10) ?? '';
+}
+/** Full "YYYY-MM-DD HH:MM:SS UTC|IST" timestamp in the selected timezone. */
+export function formatDateTimeTz(iso: string, tz: TimeZone) {
+  const d = shiftedIsoDate(iso, tz);
+  if (!d) return iso || '—';
+  return `${d.toISOString().slice(0, 19).replace('T', ' ')} ${tz}`;
 }
 export function formatDay(date: string) {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', {

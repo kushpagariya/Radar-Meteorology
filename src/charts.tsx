@@ -7,10 +7,11 @@ import {
   formatDistance,
   nearestGate,
   PALETTE,
+  POLAR_META,
   type QvpData,
   type Scan,
 } from './data';
-import { clockIn, useTimeZone } from './dashboard/timeZone';
+import { boundaryTag, clockIn, useTimeZone } from './dashboard/timeZone';
 
 /**
  * Range–height cross-section along one azimuth, assembled from the available PPI sweeps.
@@ -218,7 +219,8 @@ export function CrossSection({
               Azimuth {azimuth.toFixed(1)}° · {sweeps.length} sweep{sweeps.length === 1 ? '' : 's'}
             </span>
             <span>
-              4/3 Earth beam model · {Number(beamwidth.toFixed(2))}° {beamwidth === BEAMWIDTH_DEG ? 'assumed' : 'file'} beamwidth
+              4/3 Earth beam model · {Number(beamwidth.toFixed(2))}°{' '}
+              {beamwidth === BEAMWIDTH_DEG ? 'assumed' : 'file'} beamwidth
             </span>
           </>
         )}
@@ -550,11 +552,7 @@ export function QvpChart({
             const tMs = dayStart + hr * 3600000;
             const x = Xt(tMs);
             const lbl =
-              hr === 24
-                ? tz === 'IST'
-                  ? '05:30'
-                  : '24:00'
-                : clockIn(tz, new Date(tMs).toISOString()).slice(0, 5);
+              hr === 24 && tz === 'UTC' ? '24:00' : clockIn(tz, new Date(tMs).toISOString()).slice(0, 5);
             ctx.fillText(lbl, x, h - pad.b + 18);
           }
         } else {
@@ -668,10 +666,13 @@ export function QvpChart({
         {probe ? (
           <>
             <span>
-              {probe.v !== null ? `${probe.v.toFixed(qvp.kind === 'kdp' ? 2 : 1)} ${units}` : 'No echo'}
+              {probe.v !== null
+                ? `${probe.v.toFixed(POLAR_META[qvp.kind]?.decimals ?? 1)} ${units}`
+                : 'No echo'}
             </span>
             <span>
-              {!single && `${clockIn(tz, qvp.times[probe.ti])} · `}
+              {!single &&
+                `${clockIn(tz, qvp.times[probe.ti])}${boundaryTag(tz, qvp.times[probe.ti], qvp.date)} · `}
               {probe.h.toFixed(1)} km above antenna
               {altitudeM > 0 && ` (${(probe.h + altitudeM / 1000).toFixed(1)} km ASL)`}
               {` · ${probe.count}/${qvp.total_rays} rays`}

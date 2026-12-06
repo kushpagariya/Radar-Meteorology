@@ -5,14 +5,15 @@ import json
 import math
 import zipfile
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from threading import RLock
 
 import numpy as np
 
 from .pipeline import DEFAULT_OUT, VolumeRef, accumulate, decode
-from .science import compute_max_z, qvp_sweep_profile, read_scan, summarize_qvp
+from .science import _to_json_grid, compute_max_z, qvp_sweep_profile, read_scan, summarize_qvp
+from .time_utils import format_timestamp, localize_payload, parse_utc
 
 _lock = RLock()
 
@@ -43,6 +44,16 @@ _qvp = _LRU(24)       # day-long Quasi-Vertical Profiles
 class Archive:
     def __init__(self, root: Path | str = DEFAULT_OUT):
         self.root = Path(root)
+        self._catalog_cache: dict[str, tuple[int, dict]] = {}
+
+    def invalidate(self):
+        with _lock:
+            self._catalog_cache.clear()
+            _cubes.clear()
+            _raw.clear()
+            _sweeps.clear()
+            _maxz.clear()
+            _qvp.clear()
 
     def _catalog_path(self, date):
         hits = sorted(self.root.glob(f'*/{date}/catalog.json'))
@@ -58,12 +69,23 @@ class Archive:
                                           'fixed_angles', 'profile_deviations', 'pipeline')})
         return out
 
-    def catalog(self, date, public=True):
-        c = json.loads(self._catalog_path(date).read_text(encoding='utf-8'))
+    def _raw_catalog(self, date):
+        path = self._catalog_path(date)
+        mtime_ns = path.stat().st_mtime_ns
+        with _lock:
+            cached = self._catalog_cache.get(date)
+            if cached and cached[0] == mtime_ns:
+                return cached[1]
+        data = json.loads(path.read_text(encoding='utf-8'))
+        with _lock:
+            self._catalog_cache[date] = (mtime_ns, data)
+        return data
+
+    def catalog(self, date, public=True, tz='UTC'):
+        c = self._raw_catalog(date)
         if public:  # local source paths are not needed by the browser
-            for v in c['volumes']:
-                v.pop('source', None)
-        return c
+            c = {**c, 'volumes': [{k: val for k, val in v.items() if k != 'source'} for v in c['volumes']]}
+        return localize_payload(c, tz)
 
     def cube(self, date):
         def load():
@@ -78,13 +100,13 @@ class Archive:
             raise IndexError(index)
         return c, c['volumes'][index]
 
-    def sweep(self, date, index, field, sweep):
+    def sweep(self, date, index, field, sweep, tz='UTC'):
         def load():
             c, v = self._volume(date, index)
             if field not in v['fields']:
                 raise ValueError(f'Field {field} is not in this volume.')
             src = v['source']
-            ref = VolumeRef(src['path'], src['member'], datetime.fromisoformat(v['start']))
+            ref = VolumeRef(src['path'], src['member'], parse_utc(v['start']))
             try:
                 raw = _raw.get_or((date, index), ref.read_bytes)
             except FileNotFoundError:
@@ -94,15 +116,15 @@ class Archive:
                          'fixed_angle': c['fixed_angles'][sweep],
                          'source': f"{c['site']['name']} CfRadial volume {v['volume_number']}; {field}; no attenuation correction"})
             return scan
-        return _sweeps.get_or((date, index, field, sweep), load)
+        return localize_payload(_sweeps.get_or((date, index, field, sweep), load), tz)
 
-    def max_z(self, date, index, field='DBZ'):
+    def max_z(self, date, index, field='DBZ', tz='UTC'):
         def load():
             c, v = self._volume(date, index)
             if field not in v['fields']:
                 raise ValueError(f'Field {field} is not in this volume.')
             src = v['source']
-            ref = VolumeRef(src['path'], src['member'], datetime.fromisoformat(v['start']))
+            ref = VolumeRef(src['path'], src['member'], parse_utc(v['start']))
             try:
                 raw = _raw.get_or((date, index), ref.read_bytes)
             except FileNotFoundError:
@@ -111,9 +133,9 @@ class Archive:
             scan.update({'id': f'{date}-{index}-{field}-maxz', 'name': v['name'], 'synthetic': False,
                          'source': f"{c['site']['name']} CfRadial volume {v['volume_number']}; Max Z ({field}); no attenuation correction"})
             return scan
-        return _maxz.get_or((date, index, field), load)
+        return localize_payload(_maxz.get_or((date, index, field), load), tz)
 
-    def qvp(self, date, field='DBZ', sweep=None):
+    def qvp(self, date, field='DBZ', sweep=None, tz='UTC'):
         c = self.catalog(date, public=False)
         angles = c['fixed_angles']
         if sweep is None:
@@ -132,9 +154,12 @@ class Archive:
                 except Exception:
                     pass
 
+            if not c['volumes']:
+                raise ValueError(f'No volumes available for {date}.')
             times, matrix, counts = [], [], []
             total_rays = 360
             kind, units = 'reflectivity', 'dBZ'
+            heights_km = []
             zips = {}
             try:
                 for v in c['volumes']:
@@ -174,7 +199,7 @@ class Archive:
                 pass
             return payload
 
-        return _qvp.get_or((date, field, sweep), load)
+        return localize_payload(_qvp.get_or((date, field, sweep), load), tz)
 
     def _grid_scan(self, date, values, name, field, units, timestamp, cube):
         site = self.catalog(date)['site']
@@ -182,19 +207,22 @@ class Archive:
             'id': name, 'name': name, 'timestamp': timestamp, 'synthetic': False,
             'latitude': site['latitude'], 'longitude': site['longitude'], 'elevation': 0.5, 'sweep': 0,
             'azimuths': cube['azimuths'].tolist(), 'ranges': cube['ranges'].tolist(),
-            'values': [[None if not math.isfinite(x) else round(float(x), 2) for x in row] for row in values],
+            'values': _to_json_grid(values, decimals=2),
             'field': field, 'units': units,
             'source': f"{site['name']} lowest sweep product (1° × 600 m, RHOHV-screened)",
         }
 
-    def product(self, date, index):
+    def product(self, date, index, tz='UTC'):
         cube = self.cube(date)
         if not 0 <= index < len(cube['times']):
             raise IndexError(index)
-        t = datetime.fromtimestamp(float(cube['times'][index]), timezone.utc).isoformat().replace('+00:00', 'Z')
-        return self._grid_scan(date, cube['dbz'][index], f'{date}-product-{index}', 'reflectivity', 'dBZ', t, cube)
+        t = format_timestamp(float(cube['times'][index]), tz)
+        return localize_payload(
+            self._grid_scan(date, cube['dbz'][index], f'{date}-product-{index}', 'reflectivity', 'dBZ', t, cube),
+            tz,
+        )
 
-    def accumulation(self, date, a, b, start=0, end=None, max_gap_minutes=15.0):
+    def accumulation(self, date, a, b, start=0, end=None, max_gap_minutes=15.0, tz='UTC'):
         cube = self.cube(date)
         end = len(cube['times']) - 1 if end is None else end
         if not 0 <= start < end < len(cube['times']):
@@ -202,7 +230,7 @@ class Archive:
         sl = slice(start, end + 1)
         total, covered, gaps = accumulate(cube['dbz'][sl], cube['sampled'][sl], cube['times'][sl], a, b, max_gap_minutes)
         values = np.where((covered > 0) & (total >= 0.01), total, np.nan)
-        iso = lambda i: datetime.fromtimestamp(float(cube['times'][i]), timezone.utc).isoformat().replace('+00:00', 'Z')
+        iso = lambda i: format_timestamp(float(cube['times'][i]), tz)
         scan = self._grid_scan(date, values, f'{date}-accum-{start}-{end}-{a}-{b}', 'accumulation', 'mm',
                                f'{iso(start)} – {iso(end)}', cube)
         span_h = (cube['times'][end] - cube['times'][start]) / 3600
@@ -213,9 +241,11 @@ class Archive:
             'max_gap_minutes': max_gap_minutes,
             'max_mm': round(float(np.nanmax(values)), 2) if np.isfinite(values).any() else 0.0,
         }
+        if tz != 'UTC':
+            scan['timezone'] = tz
         return scan
 
-    def gate_series(self, date, az, range_km):
+    def gate_series(self, date, az, range_km, tz='UTC'):
         cube = self.cube(date)
         ai = int(np.floor(az % 360))
         ri = int(np.argmin(np.abs(cube['ranges'] - range_km)))
@@ -225,7 +255,8 @@ class Archive:
         sampled = cube['sampled'][:, ai]
         return {
             'azimuth_bin': [ai, ai + 1], 'range_km': round(float(cube['ranges'][ri]), 2),
-            'times': [datetime.fromtimestamp(float(t), timezone.utc).isoformat().replace('+00:00', 'Z') for t in cube['times']],
+            'times': [format_timestamp(float(t), tz) for t in cube['times']],
             'dbz': [None if not (s and math.isfinite(v)) else round(float(v), 1) for v, s in zip(values, sampled)],
             'sampled': sampled.astype(bool).tolist(),
+            'timezone': tz,
         }

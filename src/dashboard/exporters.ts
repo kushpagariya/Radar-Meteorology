@@ -5,6 +5,7 @@ import {
   nearestGate,
   PALETTE,
   paletteStops,
+  POLAR_META,
   DIVERGING,
   VELOCITY_PALETTE,
   VERSION,
@@ -38,15 +39,9 @@ const VIEW_NAMES = {
   accum: 'Accumulation',
 };
 
-const FIELD_PROVENANCE: Record<PolarKind, string> = {
-  dbz: 'reflectivity',
-  zdr: 'differential_reflectivity',
-  kdp: 'specific_differential_phase',
-  vel: 'radial_velocity',
-};
-
 function provenance(ctx: ExportContext) {
   const { state, scan, displayed, kind, units, scale } = ctx;
+  const meta = POLAR_META[kind];
   return {
     source: {
       name: scan.name,
@@ -62,13 +57,13 @@ function provenance(ctx: ExportContext) {
     view: VIEW_NAMES[state.view],
     source_field: scan.field,
     displayed_field:
-      displayed === ctx.scan ? (kind === 'dbz' ? state.field : FIELD_PROVENANCE[kind]) : displayed.field,
+      displayed === ctx.scan ? (kind === 'dbz' ? state.field : meta.provenanceName) : displayed.field,
     units,
     display: {
       ...scale,
       range_km: state.range,
       threshold: state.threshold,
-      threshold_units: kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : kind === 'vel' ? 'm/s' : 'dBZ',
+      threshold_units: meta.units,
       threshold_mode: state.threshold !== null && kind === 'vel' ? 'magnitude' : undefined,
     },
     rainfall_relation:

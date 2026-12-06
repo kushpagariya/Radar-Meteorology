@@ -9,7 +9,20 @@ import warnings
 import numpy as np
 from netCDF4 import Dataset
 
+from .radar_fields import SUPPORTED_FIELDS_MESSAGE, classify_field, mask_field_outliers
+from .time_utils import netcdf_time_to_utc
+
 VERSION = 'radar-metrology-prototype-0.2.0'
+
+
+def _to_json_grid(arr: np.ndarray, decimals: int | None = None) -> list[list[float | None]]:
+    """Convert a 2D numeric array to JSON-safe nested Python lists with NaN/Inf as None."""
+    work = np.asarray(arr, dtype=np.float64)
+    if decimals is not None:
+        work = np.round(work, decimals)
+    obj = work.astype(object)
+    obj[~np.isfinite(work)] = None
+    return obj.tolist()
 
 
 def rainfall(dbz, a=200.0, b=1.6):
@@ -23,7 +36,9 @@ def rainfall(dbz, a=200.0, b=1.6):
         rates = (10.0 ** (values / 10.0) / a) ** (1.0 / b)
     if np.any(~np.isfinite(rates[valid])):
         raise ValueError('The selected coefficients produce an unrepresentable rainfall rate.')
-    return [float(v) if math.isfinite(v) else None for v in rates]
+    obj = rates.astype(object)
+    obj[~np.isfinite(rates)] = None
+    return obj.tolist()
 
 
 def integrate(samples, max_gap_minutes=15):
@@ -46,7 +61,9 @@ def integrate(samples, max_gap_minutes=15):
         raise ValueError('All samples must have the same number of co-registered gates.')
     if sum(len(row) for row in arrays) > 1_000_000:
         raise ValueError('This prototype accepts at most 1,000,000 rate values per integration.')
-    total = np.zeros_like(arrays[0]); covered = np.zeros_like(arrays[0]); gaps = []
+    total = np.zeros_like(arrays[0])
+    covered = np.zeros_like(arrays[0])
+    gaps = []
     for i in range(len(times) - 1):
         hours = (times[i + 1] - times[i]).total_seconds() / 3600.0
         if hours <= 0:
@@ -57,11 +74,18 @@ def integrate(samples, max_gap_minutes=15):
         valid = np.isfinite(arrays[i]) & np.isfinite(arrays[i + 1])
         total[valid] += (arrays[i][valid] + arrays[i + 1][valid]) / 2 * hours
         covered[valid] += hours
-    return {'accumulated_mm': [float(v) if covered[i] > 0 else None for i, v in enumerate(total)],
-            'covered_hours': covered.tolist(), 'excluded_gaps': gaps,
-            'period_hours': (times[-1] - times[0]).total_seconds() / 3600,
-            'method': 'Trapezoidal integration; intervals above gap threshold excluded',
-            'max_gap_minutes': max_gap_minutes, 'requires_coregistered_gates': True, 'version': VERSION}
+    acc_obj = total.astype(object)
+    acc_obj[covered <= 0] = None
+    return {
+        'accumulated_mm': acc_obj.tolist(),
+        'covered_hours': covered.tolist(),
+        'excluded_gaps': gaps,
+        'period_hours': (times[-1] - times[0]).total_seconds() / 3600,
+        'method': 'Trapezoidal integration; intervals above gap threshold excluded',
+        'max_gap_minutes': max_gap_minutes,
+        'requires_coregistered_gates': True,
+        'version': VERSION,
+    }
 
 
 def _groups(group, prefix=''):
@@ -105,25 +129,7 @@ def _sweeps(group):
 
 
 def _field_kind(name, var):
-    units = str(getattr(var, 'units', '')).strip().lower()
-    if units in ('dbz', 'dbzh'):
-        return 'reflectivity', 'dBZ'
-    meta = ' '.join([
-        name,
-        str(getattr(var, 'standard_name', '')),
-        str(getattr(var, 'long_name', '')),
-    ]).lower()
-    if units == 'db' and ('zdr' in meta or 'differential' in meta):
-        return 'zdr', 'dB'
-    if units in ('deg/km', 'degrees/km', 'deg km-1', 'degree/km', '°/km') and (
-        'kdp' in meta or 'specific' in meta or 'phase' in meta
-    ):
-        return 'kdp', '°/km'
-    if units in ('m/s', 'm s-1', 'meters/second', 'meter/second', 'metres/second', 'metre/second') and (
-        ('vel' in meta or 'vrad' in meta or name.lower() in ('vr', 'vrh', 'vrv')) and 'width' not in meta
-    ):
-        return 'vel', 'm/s'
-    return None
+    return classify_field(name, var)
 
 
 def _is_wrapped_u16(var):
@@ -139,8 +145,171 @@ def _decode_slice(var, key, wrapped_u16, scale, offset):
     if not wrapped_u16:
         return var[key]
     raw = np.asarray(var[key], dtype=np.int16)
-    decoded = raw.astype(np.uint16).astype(float) * scale + offset
+    decoded = raw.astype(np.uint16).astype(np.float64) * scale + offset
     return np.ma.masked_where(raw == 0, decoded)
+
+
+def _resolve_field(ds, field):
+    parts = field.split('/')
+    group = ds
+    for name in parts[:-1]:
+        if name not in group.groups:
+            raise ValueError('The selected field group does not exist.')
+        group = group.groups[name]
+    if parts[-1] not in group.variables:
+        raise ValueError('Select a radar field reported by file inspection.')
+    var = group.variables[parts[-1]]
+    kind_info = _field_kind(parts[-1], var)
+    if kind_info is None:
+        raise ValueError(SUPPORTED_FIELDS_MESSAGE)
+    wrapped_u16 = _is_wrapped_u16(var)
+    var_scale = float(getattr(var, 'scale_factor', 1.0)) if wrapped_u16 else 1.0
+    var_offset = float(getattr(var, 'add_offset', 0.0)) if wrapped_u16 else 0.0
+    if wrapped_u16:
+        var.set_auto_maskandscale(False)
+    return group, var, kind_info[0], kind_info[1], wrapped_u16, var_scale, var_offset
+
+
+def _read_ranges_km(range_var):
+    ranges_raw = np.ma.asarray(range_var[:], dtype=float)
+    if np.any(np.ma.getmaskarray(ranges_raw)):
+        raise ValueError('Range coordinates contain missing values.')
+    ranges = np.asarray(ranges_raw)
+    units = str(getattr(range_var, 'units', '')).lower().strip()
+    if units in ('m', 'meter', 'meters', 'metre', 'metres'):
+        ranges = ranges / 1000.0
+    elif units not in ('km', 'kilometer', 'kilometers', 'kilometre', 'kilometres'):
+        raise ValueError('Range coordinates must declare metre or kilometre units.')
+    if len(ranges) < 2 or not np.all(np.isfinite(ranges)) or np.any(np.diff(ranges) <= 0) or np.any(ranges < 0):
+        raise ValueError('Range must increase and polar coordinates must be finite.')
+    return ranges
+
+
+def _sweep_is_rhi(mode_var, sweep):
+    if mode_var is None:
+        return False
+    raw_mode = mode_var[sweep]
+    mode = raw_mode.tobytes().decode('utf-8', errors='ignore').strip('\x00 ') if hasattr(raw_mode, 'tobytes') else str(raw_mode)
+    return 'rhi' in mode.lower() or 'vertical' in mode.lower()
+
+
+def _sweep_elevation_deg(elevation_var, sweep, n_sweeps, az_size, az_slice):
+    if elevation_var is None:
+        return 0.0
+    if elevation_var.ndim == 2:
+        ev = np.ma.asarray(elevation_var[sweep])
+    elif elevation_var.size == n_sweeps:
+        ev = np.ma.asarray(elevation_var[sweep:sweep + 1])
+    elif elevation_var.size == az_size:
+        ev = np.ma.asarray(elevation_var[az_slice])
+    else:
+        ev = np.ma.asarray(elevation_var[:])
+    comp = ev.compressed() if hasattr(ev, 'compressed') else np.asarray(ev).ravel()
+    comp = comp[np.isfinite(comp)]
+    return float(np.median(comp)) if comp.size else 0.0
+
+
+def _decode_sweep_data(
+    group,
+    var,
+    az_var,
+    range_var,
+    sweep,
+    az_slice,
+    packed,
+    wrapped_u16,
+    var_scale,
+    var_offset,
+    starts=None,
+    counts=None,
+    range_native=None,
+    origin=None,
+    spacing=None,
+    ray_step=1,
+    gate_step=1,
+):
+    """Decode one sweep's 2D (rays, gates) float array cleanly, using a contiguous reshape fast path when possible."""
+    range_dim = range_var.dimensions[0]
+    ray_dim = az_var.dimensions[-1]
+    n_gates_total = len(range_var)
+
+    if packed:
+        s_arr = np.asarray(starts[az_slice], dtype=np.int64)
+        c_arr = np.asarray(counts[az_slice], dtype=np.int64)
+        if ray_step > 1:
+            s_arr = s_arr[::ray_step]
+            c_arr = c_arr[::ray_step]
+        if not len(s_arr):
+            return np.ma.masked_all((0, 0), dtype=float)
+        if np.any(s_arr < 0) or np.any(c_arr < 0) or np.any(s_arr + c_arr > var.size) or np.any(c_arr > n_gates_total):
+            raise ValueError('Packed ray indices or gate counts are invalid.')
+        max_c = int(c_arr.max())
+        if max_c == 0:
+            return np.ma.masked_all((len(s_arr), 0), dtype=float)
+
+        if origin is not None and spacing is not None and range_native is not None:
+            o_arr = np.asarray(origin[az_slice], dtype=float)
+            sp_arr = np.asarray(spacing[az_slice], dtype=float)
+            if ray_step > 1:
+                o_arr = o_arr[::ray_step]
+                sp_arr = sp_arr[::ray_step]
+            nz = c_arr > 0
+            if np.any(nz):
+                first_o = o_arr[nz]
+                first_sp = sp_arr[nz]
+                if np.allclose(first_o, range_native[0], rtol=1e-5, atol=1e-3):
+                    expected_sp = range_native[1] - range_native[0]
+                    if not np.allclose(first_sp, expected_sp, rtol=1e-5, atol=1e-3):
+                        raise ValueError('Variable ray gate spacing requires a separate geometry adapter.')
+                else:
+                    raise ValueError('Variable ray gate spacing requires a separate geometry adapter.')
+                for o_val, sp_val, cnt in zip(first_o, first_sp, c_arr[nz]):
+                    expected = o_val + np.arange(cnt) * sp_val
+                    if not np.allclose(expected, range_native[:cnt], rtol=1e-5, atol=1e-3):
+                        raise ValueError('Variable ray gate spacing requires a separate geometry adapter.')
+                    break  # all constant-spacing checks above validated uniform rays
+
+        lo = int(s_arr.min())
+        hi = int((s_arr + c_arr).max())
+        flat = np.ma.asarray(_decode_slice(var, slice(lo, hi), wrapped_u16, var_scale, var_offset), dtype=float)
+        # Fast path: uniform gate counts laid out contiguously in n_points
+        if np.all(c_arr == max_c) and np.array_equal(s_arr, lo + np.arange(len(s_arr), dtype=np.int64) * max_c):
+            data = flat.reshape(len(s_arr), max_c)
+        else:
+            data = np.ma.masked_all((len(s_arr), max_c), dtype=float)
+            for row, (si, ci) in enumerate(zip(s_arr, c_arr)):
+                if ci > 0:
+                    data[row, :ci] = flat[int(si) - lo:int(si) - lo + int(ci)]
+        if gate_step > 1:
+            data = data[:, ::gate_step]
+        return data
+
+    index = []
+    remaining_dims = []
+    for dim, length in zip(var.dimensions, var.shape):
+        if dim == range_dim:
+            index.append(slice(None, None, gate_step) if gate_step > 1 else slice(None))
+            remaining_dims.append(dim)
+        elif dim == ray_dim:
+            if ray_step > 1:
+                start_i = 0 if az_slice.start is None else int(az_slice.start)
+                stop_i = (len(az_var) if az_var.ndim == 1 else az_var.shape[1]) if az_slice.stop is None else int(az_slice.stop)
+                index.append(slice(start_i, stop_i, ray_step))
+            else:
+                index.append(az_slice)
+            remaining_dims.append(dim)
+        elif az_var.ndim == 2 and dim == az_var.dimensions[0]:
+            index.append(sweep)
+        elif length == 1:
+            index.append(0)
+        else:
+            raise ValueError(f'Unsupported additional dimension {dim}; an explicit adapter is required.')
+    data = np.ma.asarray(_decode_slice(var, tuple(index), wrapped_u16, var_scale, var_offset), dtype=float)
+    if data.ndim != 2:
+        raise ValueError('The selected reflectivity field is not a two-dimensional polar sweep.')
+    if remaining_dims.index(ray_dim) != 0:
+        data = data.T
+    return data
 
 
 def inspect_netcdf(path):
@@ -151,15 +320,35 @@ def inspect_netcdf(path):
             for name, var in group.variables.items():
                 units = str(getattr(var, 'units', '')).strip()
                 full = f'{prefix}/{name}'.lstrip('/')
-                variables.append({'name': name, 'shape': list(var.shape), 'dimensions': list(var.dimensions),
-                                  'dtype': str(var.dtype), 'attributes': {attr: _attribute(var.getncattr(attr)) for attr in var.ncattrs()}})
-                packed = var.ndim == 1 and _find(group, ['ray_start_index']) is not None and _find(group, ['ray_n_gates']) is not None and var.dimensions[0] == 'n_points'
+                variables.append({
+                    'name': name,
+                    'shape': list(var.shape),
+                    'dimensions': list(var.dimensions),
+                    'dtype': str(var.dtype),
+                    'attributes': {attr: _attribute(var.getncattr(attr)) for attr in var.ncattrs()},
+                })
+                packed = (
+                    var.ndim == 1
+                    and _find(group, ['ray_start_index']) is not None
+                    and _find(group, ['ray_n_gates']) is not None
+                    and var.dimensions[0] == 'n_points'
+                )
                 if _field_kind(name, var) is not None and (var.ndim >= 2 or packed):
                     fields.append({'name': full, 'units': units, 'sweeps': _sweeps(group)})
-            groups.append({'path': prefix or '/', 'dimensions': {k: len(v) for k, v in group.dimensions.items()}, 'variables': variables})
-        return {'fields': fields, 'sweeps': max((f['sweeps'] for f in fields), default=1),
-                'metadata': {'global_attributes': {a: _attribute(ds.getncattr(a)) for a in ds.ncattrs()},
-                             'groups': groups, 'processing_version': VERSION}}
+            groups.append({
+                'path': prefix or '/',
+                'dimensions': {k: len(v) for k, v in group.dimensions.items()},
+                'variables': variables,
+            })
+        return {
+            'fields': fields,
+            'sweeps': max((f['sweeps'] for f in fields), default=1),
+            'metadata': {
+                'global_attributes': {a: _attribute(ds.getncattr(a)) for a in ds.ncattrs()},
+                'groups': groups,
+                'processing_version': VERSION,
+            },
+        }
 
 
 def _scalar(group, names, fallback=None):
@@ -186,23 +375,7 @@ def open_dataset(source):
 
 def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
     with open_dataset(path) as ds:
-        parts = field.split('/'); group = ds
-        for name in parts[:-1]:
-            if name not in group.groups:
-                raise ValueError('The selected field group does not exist.')
-            group = group.groups[name]
-        if parts[-1] not in group.variables:
-            raise ValueError('Select a radar field reported by file inspection.')
-        var = group.variables[parts[-1]]
-        kind_info = _field_kind(parts[-1], var)
-        if kind_info is None:
-            raise ValueError('Only reflectivity (dBZ), ZDR (dB), KDP (deg/km) and Doppler velocity (VEL, m/s) fields are supported.')
-        field_kind, field_units = kind_info
-        wrapped_u16 = _is_wrapped_u16(var)
-        var_scale = float(getattr(var, 'scale_factor', 1.0)) if wrapped_u16 else 1.0
-        var_offset = float(getattr(var, 'add_offset', 0.0)) if wrapped_u16 else 0.0
-        if wrapped_u16:
-            var.set_auto_maskandscale(False)
+        group, var, field_kind, field_units, wrapped_u16, var_scale, var_offset = _resolve_field(ds, field)
         az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
         range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
         if az_var is None or range_var is None:
@@ -212,109 +385,77 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
             raise ValueError('Azimuth coordinates must declare degree units.')
         if range_var.ndim != 1 or az_var.ndim not in (1, 2):
             raise ValueError('Unsupported coordinate layout: expected 1D range and 1D/2D azimuth.')
-        start_var = _find(group, ['sweep_start_ray_index']); end_var = _find(group, ['sweep_end_ray_index'])
-        if sweep < 0 or sweep >= _sweeps(group):
+        n_sweeps = _sweeps(group)
+        if sweep < 0 or sweep >= n_sweeps:
             raise ValueError('The selected sweep is outside this field’s available sweeps.')
         mode_var = _find(group, ['sweep_mode'])
-        if mode_var is not None:
-            raw_mode = mode_var[sweep]
-            mode = raw_mode.tobytes().decode('utf-8', errors='ignore').strip('\x00 ') if hasattr(raw_mode, 'tobytes') else str(raw_mode)
-            if 'rhi' in mode.lower() or 'vertical' in mode.lower():
-                raise ValueError('This sweep is an RHI/vertical scan. The prototype PPI viewer supports azimuth sweeps only.')
+        if _sweep_is_rhi(mode_var, sweep):
+            raise ValueError('This sweep is an RHI/vertical scan. The prototype PPI viewer supports azimuth sweeps only.')
+
+        start_var = _find(group, ['sweep_start_ray_index'])
+        end_var = _find(group, ['sweep_end_ray_index'])
         az_slice = slice(None)
         if start_var is not None:
             if end_var is None:
                 raise ValueError('Sweep end-ray indices are required with start-ray indices.')
             az_slice = slice(int(start_var[sweep]), int(end_var[sweep]) + 1)
-        range_dim = range_var.dimensions[0]; ray_dim = az_var.dimensions[-1]
+
+        az_full = np.ma.asarray(az_var[sweep, :] if az_var.ndim == 2 else az_var[az_slice], dtype=float)
+        ranges = _read_ranges_km(range_var)
+        if np.any(np.ma.getmaskarray(az_full)):
+            raise ValueError('Coordinates contain missing values.')
+        az_arr = np.asarray(az_full)
+        if len(ranges) < 2 or len(az_arr) < 2 or not np.all(np.isfinite(az_arr)):
+            raise ValueError('Insufficient or mismatched polar scan dimensions.')
+
         packed = var.ndim == 1 and var.dimensions[0] == 'n_points'
+        range_dim = range_var.dimensions[0]
+        ray_dim = az_var.dimensions[-1]
         if not packed and (range_dim not in var.dimensions or ray_dim not in var.dimensions or range_dim == ray_dim):
             raise ValueError('Reflectivity dimensions do not match the polar coordinates.')
-        index = []
-        remaining_dims = []
-        for dim, length in ([] if packed else zip(var.dimensions, var.shape)):
-            if dim == range_dim:
-                index.append(slice(None)); remaining_dims.append(dim)
-            elif dim == ray_dim:
-                index.append(az_slice); remaining_dims.append(dim)
-            elif az_var.ndim == 2 and dim == az_var.dimensions[0]:
-                index.append(sweep)
-            elif length == 1:
-                index.append(0)
-            else:
-                raise ValueError(f'Unsupported additional dimension {dim}; an explicit adapter is required.')
-        # Subset before decoding; render downsampled values only after selecting a sweep.
+
+        starts = counts = origin = spacing = range_native = None
         if packed:
-            starts = _find(group, ['ray_start_index']); counts = _find(group, ['ray_n_gates'])
+            starts = _find(group, ['ray_start_index'])
+            counts = _find(group, ['ray_n_gates'])
             if starts is None or counts is None or az_var.ndim != 1:
                 raise ValueError('Packed polar scans require ray start indices and gate counts.')
-            selected_rays = np.arange(len(az_var))[az_slice]
-            data = np.ma.masked_all((len(selected_rays), len(range_var)), dtype=float)
-            origin = _find(group, ['ray_start_range']); spacing = _find(group, ['ray_gate_spacing'])
+            origin = _find(group, ['ray_start_range'])
+            spacing = _find(group, ['ray_gate_spacing'])
             range_native = np.asarray(range_var[:], dtype=float)
-            for row, ray in enumerate(selected_rays):
-                start, count = int(starts[ray]), int(counts[ray])
-                if start < 0 or count < 0 or start + count > var.size or count > len(range_var):
-                    raise ValueError('Packed ray indices or gate counts are invalid.')
-                if origin is not None and spacing is not None and count:
-                    expected = float(origin[ray]) + np.arange(count) * float(spacing[ray])
-                    if not np.allclose(expected, range_native[:count], rtol=1e-5, atol=1e-3):
-                        raise ValueError('Variable ray gate spacing requires a separate geometry adapter.')
-                data[row, :count] = _decode_slice(var, slice(start, start + count), wrapped_u16, var_scale, var_offset)
-        else:
-            data = np.ma.asarray(_decode_slice(var, tuple(index), wrapped_u16, var_scale, var_offset), dtype=float)
-        if data.ndim != 2:
-            raise ValueError('The selected reflectivity field is not a two-dimensional polar sweep.')
-        if not packed and remaining_dims.index(ray_dim) != 0:
-            data = data.T
-        az = np.ma.asarray(az_var[sweep, :] if az_var.ndim == 2 else az_var[az_slice], dtype=float)
-        ranges = np.ma.asarray(range_var[:], dtype=float)
-        if np.any(np.ma.getmaskarray(az)) or np.any(np.ma.getmaskarray(ranges)):
-            raise ValueError('Coordinates contain missing values.')
-        az, ranges = np.asarray(az), np.asarray(ranges)
-        units = str(getattr(range_var, 'units', '')).lower().strip()
-        if units in ('m', 'meter', 'meters', 'metre', 'metres'):
-            ranges = ranges / 1000
-        elif units not in ('km', 'kilometer', 'kilometers', 'kilometre', 'kilometres'):
-            raise ValueError('Range coordinates must declare metre or kilometre units.')
-        if len(ranges) < 2 or len(az) < 2 or data.shape != (len(az), len(ranges)):
+
+        ray_step = max(1, math.ceil(len(az_arr) / max_rays))
+        gate_step = max(1, math.ceil(len(ranges) / max_gates))
+
+        data = _decode_sweep_data(
+            group, var, az_var, range_var, sweep, az_slice, packed, wrapped_u16, var_scale, var_offset,
+            starts=starts, counts=counts, range_native=range_native, origin=origin, spacing=spacing,
+            ray_step=ray_step, gate_step=gate_step,
+        )
+        az = az_arr[::ray_step] % 360
+        ranges_sub = ranges[::gate_step]
+        if packed:
+            ranges_sub = ranges_sub[:data.shape[1]] if data.shape[1] < len(ranges_sub) else ranges_sub
+        if data.shape != (len(az), len(ranges_sub)):
             raise ValueError('Insufficient or mismatched polar scan dimensions.')
-        if not np.all(np.isfinite(ranges)) or np.any(np.diff(ranges) <= 0) or np.any(ranges < 0) or not np.all(np.isfinite(az)):
-            raise ValueError('Range must increase and polar coordinates must be finite.')
-        ray_step = max(1, math.ceil(len(az) / max_rays)); gate_step = max(1, math.ceil(len(ranges) / max_gates))
-        data = data[::ray_step, ::gate_step]; az = az[::ray_step] % 360; ranges = ranges[::gate_step]
-        order = np.argsort(az); az = az[order]; data = data[order]
-        values = np.ma.filled(data, np.nan)
-        if field_kind == 'zdr':
-            values[(values < -20) | (values > 20)] = np.nan
-        elif field_kind == 'kdp':
-            values[(values < -20) | (values > 40)] = np.nan
-        elif field_kind == 'vel':
-            values[(values < -100) | (values > 100)] = np.nan
-        else:
-            values[(values < -80) | (values > 100)] = np.nan
+
+        order = np.argsort(az)
+        az = az[order]
+        data = data[order]
+        values = mask_field_outliers(np.ma.filled(data, np.nan), field_kind)
+
         lat = _scalar(group, ['latitude', 'lat', 'radar_latitude'], _scalar(ds, ['latitude', 'lat', 'radar_latitude']))
         lon = _scalar(group, ['longitude', 'lon', 'radar_longitude'], _scalar(ds, ['longitude', 'lon', 'radar_longitude']))
         elevation_var = _find(group, ['elevation', 'fixed_angle', 'radialElev'])
-        elevation = 0.0
-        if elevation_var is not None:
-            ev = np.ma.asarray(elevation_var[:])
-            if ev.ndim == 2:
-                ev = ev[sweep]
-            elif ev.size == _sweeps(group):
-                ev = ev[sweep:sweep+1]
-            elif ev.size == az_var.size:
-                ev = ev[az_slice]
-            elevation = float(np.ma.median(ev))
-        timestamp = str(getattr(ds, 'time_coverage_start', 'Not provided'))
+        elevation = _sweep_elevation_deg(elevation_var, sweep, n_sweeps, az_var.size, az_slice)
+
         time_var = _find(group, ['time'])
-        if time_var is not None and hasattr(time_var, 'units') and 'since' in time_var.units:
-            from netCDF4 import num2date
-            try:
-                value = time_var[int(az_slice.start or 0)] if time_var.ndim else time_var[()]
-                timestamp = num2date(value, time_var.units, calendar=getattr(time_var, 'calendar', 'standard')).isoformat() + 'Z'
-            except (ValueError, IndexError, TypeError):
-                pass
+        timestamp = netcdf_time_to_utc(
+            time_var,
+            index=int(az_slice.start or 0),
+            fallback=str(getattr(ds, 'time_coverage_start', 'Not provided')),
+        )
+
         nyquist = None
         if field_kind == 'vel':
             nyq_var = _find(group, ['nyquist_velocity'])
@@ -323,19 +464,34 @@ def read_scan(path, field, sweep=0, max_rays=360, max_gates=220):
                     nyq_var[az_slice]
                     if nyq_var.size == az_var.size
                     else nyq_var[sweep:sweep + 1]
-                    if nyq_var.size == _sweeps(group)
+                    if nyq_var.size == n_sweeps
                     else nyq_var[:]
                 )
                 comp = nv.compressed() if hasattr(nv, 'compressed') else np.asarray(nv).ravel()
                 comp = comp[np.isfinite(comp) & (comp > 0)]
                 if len(comp):
                     nyquist = round(float(np.median(comp)), 2)
-        result = {'timestamp': timestamp, 'synthetic': False, 'latitude': lat, 'longitude': lon,
-                  'elevation': elevation, 'azimuths': az.tolist(), 'ranges': ranges.tolist(),
-                  'values': [[float(v) if math.isfinite(v) else None for v in row] for row in values],
-                  'field': field, 'units': field_units, 'sweep': sweep,
-                  'source': 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction',
-                  'processing': {'version': VERSION, 'ray_stride': ray_step, 'gate_stride': gate_step, 'display_subsampled': ray_step > 1 or gate_step > 1}}
+
+        result = {
+            'timestamp': timestamp,
+            'synthetic': False,
+            'latitude': lat,
+            'longitude': lon,
+            'elevation': elevation,
+            'azimuths': az.tolist(),
+            'ranges': ranges_sub.tolist(),
+            'values': _to_json_grid(values),
+            'field': field,
+            'units': field_units,
+            'sweep': sweep,
+            'source': 'Uploaded NetCDF; netCDF4 automatic mask/scale decoding; no attenuation correction',
+            'processing': {
+                'version': VERSION,
+                'ray_stride': ray_step,
+                'gate_stride': gate_step,
+                'display_subsampled': ray_step > 1 or gate_step > 1,
+            },
+        }
         if nyquist is not None:
             result['nyquist_velocity'] = nyquist
         return result
@@ -345,16 +501,8 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
     """Project all PPI sweeps onto a common (azimuth, ground-range) grid and return column-maximum reflectivity."""
     ke = (4.0 / 3.0) * 6371.0
     with open_dataset(path) as ds:
-        parts = field.split('/'); group = ds
-        for name in parts[:-1]:
-            if name not in group.groups:
-                raise ValueError('The selected field group does not exist.')
-            group = group.groups[name]
-        if parts[-1] not in group.variables:
-            raise ValueError('Select a radar field reported by file inspection.')
-        var = group.variables[parts[-1]]
-        kind_info = _field_kind(parts[-1], var)
-        if kind_info is None or kind_info[0] != 'reflectivity':
+        group, var, field_kind, _, wrapped_u16, var_scale, var_offset = _resolve_field(ds, field)
+        if field_kind != 'reflectivity':
             raise ValueError('Max Z requires a reflectivity field in dBZ.')
         az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
         range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
@@ -366,20 +514,10 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
         if range_var.ndim != 1 or az_var.ndim not in (1, 2):
             raise ValueError('Unsupported coordinate layout: expected 1D range and 1D/2D azimuth.')
 
-        ranges_raw = np.ma.asarray(range_var[:], dtype=float)
-        if np.any(np.ma.getmaskarray(ranges_raw)):
-            raise ValueError('Range coordinates contain missing values.')
-        ranges_km = np.asarray(ranges_raw)
-        r_units = str(getattr(range_var, 'units', '')).lower().strip()
-        if r_units in ('m', 'meter', 'meters', 'metre', 'metres'):
-            ranges_km = ranges_km / 1000.0
-        elif r_units not in ('km', 'kilometer', 'kilometers', 'kilometre', 'kilometres'):
-            raise ValueError('Range coordinates must declare metre or kilometre units.')
-        if len(ranges_km) < 2 or not np.all(np.isfinite(ranges_km)) or np.any(np.diff(ranges_km) <= 0) or np.any(ranges_km < 0):
-            raise ValueError('Range must increase and polar coordinates must be finite.')
-
+        ranges_km = _read_ranges_km(range_var)
         n_sweeps = _sweeps(group)
-        start_var = _find(group, ['sweep_start_ray_index']); end_var = _find(group, ['sweep_end_ray_index'])
+        start_var = _find(group, ['sweep_start_ray_index'])
+        end_var = _find(group, ['sweep_end_ray_index'])
         mode_var = _find(group, ['sweep_mode'])
         elevation_var = _find(group, ['elevation', 'fixed_angle', 'radialElev'])
         packed = var.ndim == 1 and var.dimensions[0] == 'n_points'
@@ -388,7 +526,8 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
         if packed and (starts is None or counts is None or az_var.ndim != 1):
             raise ValueError('Packed polar scans require ray start indices and gate counts.')
 
-        range_dim = range_var.dimensions[0]; ray_dim = az_var.dimensions[-1]
+        range_dim = range_var.dimensions[0]
+        ray_dim = az_var.dimensions[-1]
         if not packed and (range_dim not in var.dimensions or ray_dim not in var.dimensions or range_dim == ray_dim):
             raise ValueError('Reflectivity dimensions do not match the polar coordinates.')
 
@@ -412,11 +551,8 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
         elevations_used = []
 
         for sw in range(n_sweeps):
-            if mode_var is not None:
-                raw_mode = mode_var[sw]
-                mode = raw_mode.tobytes().decode('utf-8', errors='ignore').strip('\x00 ') if hasattr(raw_mode, 'tobytes') else str(raw_mode)
-                if 'rhi' in mode.lower() or 'vertical' in mode.lower():
-                    continue
+            if _sweep_is_rhi(mode_var, sw):
+                continue
             az_slice = slice(None)
             if start_var is not None:
                 if end_var is None:
@@ -428,55 +564,15 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
                 continue
             az_sw = np.asarray(az_sw) % 360.0
 
-            el_deg = 0.0
-            if elevation_var is not None:
-                ev = np.ma.asarray(elevation_var[:])
-                if ev.ndim == 2:
-                    ev = ev[sw]
-                elif ev.size == n_sweeps:
-                    ev = ev[sw:sw + 1]
-                elif ev.size == az_var.size:
-                    ev = ev[az_slice]
-                el_deg = float(np.ma.median(ev))
+            el_deg = _sweep_elevation_deg(elevation_var, sw, n_sweeps, az_var.size, az_slice)
+            data = _decode_sweep_data(
+                group, var, az_var, range_var, sw, az_slice, packed, wrapped_u16, var_scale, var_offset,
+                starts=starts, counts=counts,
+            )
+            if data.shape[1] == 0:
+                continue
 
-            if packed:
-                selected_rays = np.arange(len(az_var))[az_slice]
-                if not len(selected_rays):
-                    continue
-                s_arr = np.asarray(starts[az_slice], dtype=int)
-                c_arr = np.asarray(counts[az_slice], dtype=int)
-                max_c = int(c_arr.max()) if len(c_arr) else 0
-                if max_c == 0:
-                    continue
-                lo = int(s_arr.min()); hi = int((s_arr + c_arr).max())
-                if lo < 0 or hi > var.size or max_c > len(ranges_km):
-                    raise ValueError('Packed ray indices or gate counts are invalid.')
-                flat = np.ma.asarray(var[lo:hi], dtype=float)
-                data = np.ma.masked_all((len(selected_rays), max_c), dtype=float)
-                for row, (s_idx, c_val) in enumerate(zip(s_arr, c_arr)):
-                    if c_val > 0:
-                        data[row, :c_val] = flat[s_idx - lo:s_idx - lo + c_val]
-            else:
-                index, remaining = [], []
-                for dim, length in zip(var.dimensions, var.shape):
-                    if dim == range_dim:
-                        index.append(slice(None)); remaining.append(dim)
-                    elif dim == ray_dim:
-                        index.append(az_slice); remaining.append(dim)
-                    elif az_var.ndim == 2 and dim == az_var.dimensions[0]:
-                        index.append(sw)
-                    elif length == 1:
-                        index.append(0)
-                    else:
-                        raise ValueError(f'Unsupported additional dimension {dim}; an explicit adapter is required.')
-                data = np.ma.asarray(var[tuple(index)], dtype=float)
-                if data.ndim != 2:
-                    continue
-                if remaining.index(ray_dim) != 0:
-                    data = data.T
-
-            vals = np.ma.filled(data, np.nan).astype(np.float32)
-            vals[(vals < -80) | (vals > 100)] = np.nan
+            vals = mask_field_outliers(np.ma.filled(data, np.nan).astype(np.float32), 'reflectivity')
             rn = ranges_km[:vals.shape[1]]
             el_rad = math.radians(el_deg)
             ground_s = rn * math.cos(el_rad)
@@ -489,7 +585,6 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
             sweeps_used += 1
             elevations_used.append(el_deg)
 
-            # Column height diagnostics (1 km slabs + echo tops)
             slab_idx = np.clip(np.floor(heights_h).astype(int), 0, len(height_slabs) - 1)
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore', RuntimeWarning)
@@ -510,24 +605,23 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
                 top35 = float(np.max(heights_h[valid_35]))
                 echo_top_35 = top35 if not math.isfinite(echo_top_35) else max(echo_top_35, top35)
 
-            # Nearest ray within max_az_offset per azimuth bin
             diff = np.abs((az_sw[None, :] - centres[:, None] + 180.0) % 360.0 - 180.0)
             nearest = np.argmin(diff, axis=1)
             ok_az = diff[np.arange(n_az), nearest] <= max_az_offset
             if not np.any(ok_az):
                 continue
             matched_vals = vals[nearest[ok_az]]
+            ok_az_idx = np.flatnonzero(ok_az)
             for k in np.unique(bi[ok_r]):
                 cols = np.flatnonzero(ok_r & (bi == k))
                 sub = matched_vals[:, cols]
-                # Replace NaN with -inf to find argmax cleanly without All-NaN warnings
                 has_any = np.any(np.isfinite(sub), axis=1)
                 if not np.any(has_any):
                     continue
                 filled = np.where(np.isfinite(sub), sub, -np.inf)
                 best_col = np.argmax(filled, axis=1)
                 cand = filled[np.arange(len(best_col)), best_col]
-                az_indices = np.flatnonzero(ok_az)[has_any]
+                az_indices = ok_az_idx[has_any]
                 cand_valid = cand[has_any]
                 cand_h = heights_h[cols[best_col[has_any]]].astype(np.float32)
                 cur = out[az_indices, k]
@@ -540,15 +634,8 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
         if sweeps_used == 0:
             raise ValueError('Max Z requires at least one PPI/azimuth sweep.')
 
-        timestamp = str(getattr(ds, 'time_coverage_start', 'Not provided'))
         time_var = _find(group, ['time'])
-        if time_var is not None and hasattr(time_var, 'units') and 'since' in time_var.units:
-            from netCDF4 import num2date
-            try:
-                value = time_var[0] if time_var.ndim else time_var[()]
-                timestamp = num2date(value, time_var.units, calendar=getattr(time_var, 'calendar', 'standard')).isoformat() + 'Z'
-            except (ValueError, IndexError, TypeError):
-                pass
+        timestamp = netcdf_time_to_utc(time_var, index=0, fallback=str(getattr(ds, 'time_coverage_start', 'Not provided')))
         lat = _scalar(group, ['latitude', 'lat', 'radar_latitude'], _scalar(ds, ['latitude', 'lat', 'radar_latitude']))
         lon = _scalar(group, ['longitude', 'lon', 'radar_longitude'], _scalar(ds, ['longitude', 'lon', 'radar_longitude']))
 
@@ -561,12 +648,19 @@ def compute_max_z(path, field, max_rays=360, max_gates=220, max_height_km=20.0):
             storm_peak_h = round(float(peak_h[ai_m, ri_m]), 2) if math.isfinite(float(peak_h[ai_m, ri_m])) else None
 
         return {
-            'timestamp': timestamp, 'synthetic': False, 'latitude': lat, 'longitude': lon,
-            'elevation': round(float(min(elevations_used)), 2), 'azimuths': centres.tolist(), 'ranges': ranges_out.tolist(),
-            'values': [[float(round(v, 2)) if math.isfinite(v) else None for v in row] for row in out],
-            'peak_heights': [[float(round(v, 2)) if math.isfinite(v) else None for v in row] for row in peak_h],
-            'peak_elevations': [[float(round(v, 2)) if math.isfinite(v) else None for v in row] for row in peak_el],
-            'field': 'max_z', 'units': 'dBZ', 'sweep': 0,
+            'timestamp': timestamp,
+            'synthetic': False,
+            'latitude': lat,
+            'longitude': lon,
+            'elevation': round(float(min(elevations_used)), 2),
+            'azimuths': centres.tolist(),
+            'ranges': ranges_out.tolist(),
+            'values': _to_json_grid(out, decimals=2),
+            'peak_heights': _to_json_grid(peak_h, decimals=2),
+            'peak_elevations': _to_json_grid(peak_el, decimals=2),
+            'field': 'max_z',
+            'units': 'dBZ',
+            'sweep': 0,
             'source': f'Column-maximum {field} across {sweeps_used} PPI sweeps ({min(elevations_used):.1f}°–{max(elevations_used):.1f}°); ground-range projection',
             'maxz': {
                 'source_field': field,
@@ -593,24 +687,7 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
     n_h = int(round(max_height_km / height_step_km))
     heights_km = [round((i + 0.5) * height_step_km, 2) for i in range(n_h)]
     with open_dataset(path) as ds:
-        parts = field.split('/'); group = ds
-        for name in parts[:-1]:
-            if name not in group.groups:
-                raise ValueError('The selected field group does not exist.')
-            group = group.groups[name]
-        if parts[-1] not in group.variables:
-            raise ValueError('Select a radar field reported by file inspection.')
-        var = group.variables[parts[-1]]
-        kind_info = _field_kind(parts[-1], var)
-        if kind_info is None:
-            raise ValueError('Only reflectivity (dBZ), ZDR (dB), KDP (deg/km) and Doppler velocity (VEL, m/s) fields are supported.')
-        field_kind, field_units = kind_info
-        wrapped_u16 = _is_wrapped_u16(var)
-        var_scale = float(getattr(var, 'scale_factor', 1.0)) if wrapped_u16 else 1.0
-        var_offset = float(getattr(var, 'add_offset', 0.0)) if wrapped_u16 else 0.0
-        if wrapped_u16:
-            var.set_auto_maskandscale(False)
-
+        group, var, field_kind, field_units, wrapped_u16, var_scale, var_offset = _resolve_field(ds, field)
         az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
         range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
         if az_var is None or range_var is None:
@@ -621,125 +698,91 @@ def qvp_sweep_profile(path, field, sweep=0, height_step_km=0.2, max_height_km=16
         if sweep < 0 or sweep >= n_sweeps:
             raise ValueError('The selected sweep is outside this field’s available sweeps.')
         mode_var = _find(group, ['sweep_mode'])
-        if mode_var is not None:
-            raw_mode = mode_var[sweep]
-            mode = raw_mode.tobytes().decode('utf-8', errors='ignore').strip('\x00 ') if hasattr(raw_mode, 'tobytes') else str(raw_mode)
-            if 'rhi' in mode.lower() or 'vertical' in mode.lower():
-                raise ValueError('QVP requires a PPI/azimuth sweep, not an RHI scan.')
+        if _sweep_is_rhi(mode_var, sweep):
+            raise ValueError('QVP requires a PPI/azimuth sweep, not an RHI scan.')
 
-        start_var = _find(group, ['sweep_start_ray_index']); end_var = _find(group, ['sweep_end_ray_index'])
+        start_var = _find(group, ['sweep_start_ray_index'])
+        end_var = _find(group, ['sweep_end_ray_index'])
         az_slice = slice(None)
         if start_var is not None:
             if end_var is None:
                 raise ValueError('Sweep end-ray indices are required with start-ray indices.')
             az_slice = slice(int(start_var[sweep]), int(end_var[sweep]) + 1)
 
-        ranges_raw = np.ma.asarray(range_var[:], dtype=float)
-        if np.any(np.ma.getmaskarray(ranges_raw)):
-            raise ValueError('Range coordinates contain missing values.')
-        ranges_km = np.asarray(ranges_raw)
-        r_units = str(getattr(range_var, 'units', '')).lower().strip()
-        if r_units in ('m', 'meter', 'meters', 'metre', 'metres'):
-            ranges_km = ranges_km / 1000.0
-        elif r_units not in ('km', 'kilometer', 'kilometers', 'kilometre', 'kilometres'):
-            raise ValueError('Range coordinates must declare metre or kilometre units.')
-
+        ranges_km = _read_ranges_km(range_var)
         packed = var.ndim == 1 and var.dimensions[0] == 'n_points'
-        range_dim = range_var.dimensions[0]; ray_dim = az_var.dimensions[-1]
-        if packed:
-            starts = _find(group, ['ray_start_index']); counts = _find(group, ['ray_n_gates'])
-            if starts is None or counts is None or az_var.ndim != 1:
-                raise ValueError('Packed polar scans require ray start indices and gate counts.')
-            selected_rays = np.arange(len(az_var))[az_slice]
-            s_arr = np.asarray(starts[az_slice], dtype=int)
-            c_arr = np.asarray(counts[az_slice], dtype=int)
-            max_c = int(c_arr.max()) if len(c_arr) else 0
-            data = np.ma.masked_all((len(selected_rays), max_c), dtype=float)
-            if max_c > 0:
-                lo = int(s_arr.min()); hi = int((s_arr + c_arr).max())
-                flat = _decode_slice(var, slice(lo, hi), wrapped_u16, var_scale, var_offset)
-                for row, (si, ci) in enumerate(zip(s_arr, c_arr)):
-                    if ci > 0:
-                        data[row, :ci] = flat[si - lo:si - lo + ci]
-        else:
-            index, remaining = [], []
-            for dim, length in zip(var.dimensions, var.shape):
-                if dim == range_dim:
-                    index.append(slice(None)); remaining.append(dim)
-                elif dim == ray_dim:
-                    index.append(az_slice); remaining.append(dim)
-                elif az_var.ndim == 2 and dim == az_var.dimensions[0]:
-                    index.append(sweep)
-                elif length == 1:
-                    index.append(0)
-                else:
-                    raise ValueError(f'Unsupported additional dimension {dim}; an explicit adapter is required.')
-            data = np.ma.asarray(_decode_slice(var, tuple(index), wrapped_u16, var_scale, var_offset), dtype=float)
-            if data.ndim != 2:
-                raise ValueError('The selected field is not a two-dimensional polar sweep.')
-            if remaining.index(ray_dim) != 0:
-                data = data.T
+        range_dim = range_var.dimensions[0]
+        ray_dim = az_var.dimensions[-1]
+        if not packed and (range_dim not in var.dimensions or ray_dim not in var.dimensions or range_dim == ray_dim):
+            raise ValueError('Reflectivity dimensions do not match the polar coordinates.')
+        starts = _find(group, ['ray_start_index']) if packed else None
+        counts = _find(group, ['ray_n_gates']) if packed else None
+        if packed and (starts is None or counts is None or az_var.ndim != 1):
+            raise ValueError('Packed polar scans require ray start indices and gate counts.')
 
+        data = _decode_sweep_data(
+            group, var, az_var, range_var, sweep, az_slice, packed, wrapped_u16, var_scale, var_offset,
+            starts=starts, counts=counts,
+        )
         el_var = _find(group, ['elevation', 'fixed_angle', 'radialElev'])
-        el_deg = 0.0
-        if el_var is not None:
-            ev = np.ma.asarray(el_var[sweep] if el_var.ndim == 2 else el_var[sweep:sweep + 1] if el_var.size == n_sweeps else el_var[az_slice])
-            el_deg = float(np.ma.median(ev))
-
-        timestamp = str(getattr(ds, 'time_coverage_start', 'Not provided'))
+        el_deg = _sweep_elevation_deg(el_var, sweep, n_sweeps, az_var.size, az_slice)
         time_var = _find(group, ['time'])
-        if time_var is not None and hasattr(time_var, 'units') and 'since' in time_var.units:
-            from netCDF4 import num2date
-            try:
-                value = time_var[int(az_slice.start or 0)] if time_var.ndim else time_var[()]
-                timestamp = num2date(value, time_var.units, calendar=getattr(time_var, 'calendar', 'standard')).isoformat() + 'Z'
-            except (ValueError, IndexError, TypeError):
-                pass
+        timestamp = netcdf_time_to_utc(
+            time_var,
+            index=int(az_slice.start or 0),
+            fallback=str(getattr(ds, 'time_coverage_start', 'Not provided')),
+        )
 
-    vals = np.ma.filled(data, np.nan).astype(float)
-    if field_kind == 'zdr':
-        vals[(vals < -20) | (vals > 20)] = np.nan
-    elif field_kind == 'kdp':
-        vals[(vals < -20) | (vals > 40)] = np.nan
-    elif field_kind == 'vel':
-        vals[(vals < -100) | (vals > 100)] = np.nan
-    else:
-        vals[(vals < -80) | (vals > 100)] = np.nan
-
+    vals = mask_field_outliers(np.ma.filled(data, np.nan).astype(np.float64), field_kind)
     total_rays = vals.shape[0]
     min_rays = max(2 if total_rays < 20 else 18, min(total_rays, math.ceil(min_ray_fraction * total_rays)))
     rn = ranges_km[:vals.shape[1]]
     el_rad = math.radians(el_deg)
     heights = np.sqrt(rn ** 2 + ke ** 2 + 2.0 * rn * ke * math.sin(el_rad)) - ke
     bi = np.floor(heights / height_step_km).astype(int)
+    in_bounds = (bi >= 0) & (bi < n_h)
+
     avg_vals = vals if field_kind != 'reflectivity' else (10.0 ** (vals / 10.0))
+    finite_mask = np.isfinite(avg_vals) & in_bounds[None, :]
 
     prof = [None] * n_h
     ray_counts = [0] * n_h
-    for k in range(n_h):
-        cols = bi == k
-        if not np.any(cols):
-            continue
-        sub = avg_vals[:, cols]
-        ray_ok = np.sum(np.isfinite(sub), axis=1) > 0
-        n_ok = int(np.sum(ray_ok))
-        ray_counts[k] = n_ok
-        if n_ok < min_rays:
-            continue
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore', RuntimeWarning)
-            m = float(np.nanmean(sub))
-        if field_kind == 'reflectivity':
-            if not math.isfinite(m) or m <= 0:
+    if np.any(finite_mask):
+        # Single-pass vectorized aggregation across all height bins
+        b_valid = bi[in_bounds]
+        f_sub = finite_mask[:, in_bounds]
+        v_sub = np.where(f_sub, avg_vals[:, in_bounds], 0.0)
+
+        gate_counts = np.bincount(b_valid, weights=f_sub.sum(axis=0), minlength=n_h)
+        gate_sums = np.bincount(b_valid, weights=v_sub.sum(axis=0), minlength=n_h)
+
+        # Ray coverage per height bin: a ray contributes if at least one gate in bin k is finite
+        ray_bin_has = np.zeros((total_rays, n_h), dtype=bool)
+        for k in np.unique(b_valid):
+            cols = b_valid == k
+            ray_bin_has[:, k] = np.any(f_sub[:, cols], axis=1)
+        ray_counts = ray_bin_has.sum(axis=0).astype(int).tolist()
+
+        for k in range(n_h):
+            if ray_counts[k] < min_rays or gate_counts[k] == 0:
                 continue
-            m = 10.0 * math.log10(m)
-        if math.isfinite(m):
-            prof[k] = round(m, 2)
+            m = float(gate_sums[k] / gate_counts[k])
+            if field_kind == 'reflectivity':
+                if not math.isfinite(m) or m <= 0:
+                    continue
+                m = 10.0 * math.log10(m)
+            if math.isfinite(m):
+                prof[k] = round(m, 2)
 
     return {
-        'heights_km': heights_km, 'values': prof, 'counts': ray_counts,
-        'elevation_deg': round(el_deg, 2), 'timestamp': timestamp, 'total_rays': total_rays,
-        'kind': field_kind, 'units': field_units,
+        'heights_km': heights_km,
+        'values': prof,
+        'counts': ray_counts,
+        'elevation_deg': round(el_deg, 2),
+        'timestamp': timestamp,
+        'total_rays': total_rays,
+        'kind': field_kind,
+        'units': field_units,
     }
 
 
@@ -791,10 +834,19 @@ def compute_qvp_single(path, field, sweep=0, height_step_km=0.2, max_height_km=1
     r = qvp_sweep_profile(path, field, sweep, height_step_km, max_height_km)
     mean_profile, summary = summarize_qvp(r['heights_km'], [r['values']], r['kind'])
     return {
-        'id': f'qvp-{field}-{sweep}', 'field': field, 'kind': r['kind'], 'units': r['units'],
-        'sweep': sweep, 'elevation_deg': r['elevation_deg'], 'synthetic': False,
-        'times': [r['timestamp']], 'heights_km': r['heights_km'],
-        'values': [r['values']], 'counts': [r['counts']], 'total_rays': r['total_rays'],
-        'mean_profile': mean_profile, 'summary': summary,
+        'id': f'qvp-{field}-{sweep}',
+        'field': field,
+        'kind': r['kind'],
+        'units': r['units'],
+        'sweep': sweep,
+        'elevation_deg': r['elevation_deg'],
+        'synthetic': False,
+        'times': [r['timestamp']],
+        'heights_km': r['heights_km'],
+        'values': [r['values']],
+        'counts': [r['counts']],
+        'total_rays': r['total_rays'],
+        'mean_profile': mean_profile,
+        'summary': summary,
         'source': f"Uploaded NetCDF; {r['elevation_deg']}° azimuthal average ({height_step_km} km height bins)",
     }

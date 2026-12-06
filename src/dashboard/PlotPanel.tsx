@@ -26,6 +26,7 @@ import {
   differenceScan,
   DIVERGING,
   PALETTE,
+  POLAR_META,
   steppedGradient,
   TIMES,
   VELOCITY_PALETTE,
@@ -34,7 +35,7 @@ import {
   type QvpData,
   type Scan,
 } from '../data';
-import { clockIn, useTimeZone } from './timeZone';
+import { boundaryTag, clockIn, useTimeZone } from './timeZone';
 import DayStrip from './DayStrip';
 import { archiveMaxzUrl, archiveSweepUrl, fetchScanCached, getCachedScan } from './scanCache';
 import { dayOf, isDay, type View, type ViewState } from './state';
@@ -51,10 +52,10 @@ const TABS: { id: View; label: string; icon: typeof Radar }[] = [
 ];
 /** Shared empty list: a fresh [] per render would re-trigger effects that report sweeps upward. */
 const NO_SCANS: Scan[] = [];
-export const DIFF_SCALE = { min: -20, max: 20 };
-export const ZDR_DIFF_SCALE = { min: -4, max: 4 };
-export const KDP_DIFF_SCALE = { min: -2, max: 2 };
-export const VEL_DIFF_SCALE = { min: -20, max: 20 };
+export const DIFF_SCALE = POLAR_META.dbz.diffScale;
+export const ZDR_DIFF_SCALE = POLAR_META.zdr.diffScale;
+export const KDP_DIFF_SCALE = POLAR_META.kdp.diffScale;
+export const VEL_DIFF_SCALE = POLAR_META.vel.diffScale;
 export const ACCUM_WINDOWS = [1, 3, 6, 24];
 
 /** Accumulation colour scale: 12 equal steps up to a round maximum that fits the data. */
@@ -497,17 +498,13 @@ export default function PlotPanel(props: Props) {
   const sectionAz = state.pin?.az ?? 270;
   const palette = kind === 'vel' ? VELOCITY_PALETTE : PALETTE;
   const absThreshold = kind === 'vel';
+  const meta = POLAR_META[kind];
   const fieldLabel =
-    kind === 'zdr'
-      ? 'Differential reflectivity'
-      : kind === 'kdp'
-        ? 'Specific diff. phase'
-        : kind === 'vel'
-          ? 'Doppler velocity'
-          : state.field === 'reflectivity'
-            ? 'Reflectivity'
-            : 'Rainfall rate';
-  const timeLabel = (i: number) => (day ? clockIn(tz, catalog!.volumes[i].start) : `${TIMES[i]} UTC`);
+    kind !== 'dbz' ? meta.label : state.field === 'reflectivity' ? 'Reflectivity' : 'Rainfall rate';
+  const timeLabel = (i: number) =>
+    day
+      ? `${clockIn(tz, catalog!.volumes[i].start)}${boundaryTag(tz, catalog!.volumes[i].start, catalog!.date)}`
+      : clockIn(tz, `2026-07-15T${TIMES[i]}:00Z`);
 
   function onTabKey(e: React.KeyboardEvent, i: number) {
     const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -766,7 +763,7 @@ export default function PlotPanel(props: Props) {
             {qvpData.times.length === 1 ? '' : 's'}.
           </strong>{' '}
           {qs.peak_value !== null &&
-            `Peak ${transform(qs.peak_value).toFixed(kind === 'kdp' ? 2 : 1)} ${units} at ${qs.peak_height_km} km. `}
+            `Peak ${transform(qs.peak_value).toFixed(meta.decimals)} ${units} at ${qs.peak_height_km} km. `}
           {qs.mean_peak_height_km !== null &&
             `Mean profile peak at ${qs.mean_peak_height_km} km${catalog ? ` (${(qs.mean_peak_height_km + catalog.site.altitude_m / 1000).toFixed(1)} km ASL)` : ''}. `}
           {qs.max_echo_top_km !== null && `Max 10 dBZ height: ${qs.max_echo_top_km} km.`}
@@ -774,7 +771,7 @@ export default function PlotPanel(props: Props) {
       </>
     );
   } else if (state.view === 'compare' && pair) {
-    const shortName = kind === 'zdr' ? 'ZDR' : kind === 'kdp' ? 'KDP' : kind === 'vel' ? 'VEL' : 'DBZ';
+    const shortName = meta.shortName;
     const productNote = day
       ? dualPol
         ? ` · ${scan?.elevation.toFixed(1) ?? '0.5'}° ${shortName} sweep`
@@ -782,16 +779,8 @@ export default function PlotPanel(props: Props) {
       : '';
     if (state.compareMode === 'diff') {
       if (diff) {
-        const diffScale =
-          kind === 'zdr'
-            ? ZDR_DIFF_SCALE
-            : kind === 'kdp'
-              ? KDP_DIFF_SCALE
-              : kind === 'vel'
-                ? VEL_DIFF_SCALE
-                : DIFF_SCALE;
-        const diffUnits =
-          kind === 'zdr' ? 'ΔdB' : kind === 'kdp' ? 'Δ°/km' : kind === 'vel' ? 'Δm/s' : 'ΔdBZ';
+        const diffScale = meta.diffScale;
+        const diffUnits = meta.diffUnits;
         legend = { label: 'Change', units: diffUnits, ...diffScale, palette: DIVERGING };
         body = (
           <Plot
@@ -920,7 +909,7 @@ export default function PlotPanel(props: Props) {
           <strong>
             {(acc.periodHours * 60).toFixed(0)}-minute total ·{' '}
             {acc.window
-              ? `${clockIn(tz, acc.window.start).slice(0, 5)}–${clockIn(tz, acc.window.end)}, ${acc.window.volumes} volumes`
+              ? `${clockIn(tz, acc.window.start).slice(0, 5)}${boundaryTag(tz, acc.window.start, catalog!.date)}–${clockIn(tz, acc.window.end)}${boundaryTag(tz, acc.window.end, catalog!.date)}, ${acc.window.volumes} volumes`
               : acc.label}
             .
           </strong>{' '}
@@ -1064,7 +1053,7 @@ export default function PlotPanel(props: Props) {
                 </button>
               ))}
             </div>
-            <span className="utc-label">{day ? tz : 'UTC'}</span>
+            <span className="utc-label">{tz}</span>
           </div>
         )
       )}

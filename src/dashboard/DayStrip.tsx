@@ -1,6 +1,6 @@
 import { Play, Square } from 'lucide-react';
 import { colorFor, DBZ_RED_AT, PALETTE, type ArchiveCatalog } from '../data';
-import { clockIn, useTimeZone } from './timeZone';
+import { boundaryTag, clockIn, useTimeZone } from './timeZone';
 
 const W = 1000,
   H = 54,
@@ -53,7 +53,9 @@ export default function DayStrip({
       </button>
       <div className="day-strip-body">
         <div className="day-strip-head">
-          <strong>{cur ? clockIn(tz, cur.start) : '—'}</strong>
+          <strong>
+            {cur ? `${clockIn(tz, cur.start)}${boundaryTag(tz, cur.start, catalog.date)}` : '—'}
+          </strong>
           <span>
             Volume {current + 1} of {vols.length} · bar height = echo area ≥ 20 dBZ
           </span>
@@ -67,7 +69,9 @@ export default function DayStrip({
           aria-valuemin={1}
           aria-valuemax={vols.length}
           aria-valuenow={current + 1}
-          aria-valuetext={cur ? clockIn(tz, cur.start) : undefined}
+          aria-valuetext={
+            cur ? `${clockIn(tz, cur.start)}${boundaryTag(tz, cur.start, catalog.date)}` : undefined
+          }
           onClick={(e) => onSelect(nearest(e.clientX, e.currentTarget))}
           onKeyDown={(e) => {
             const step =
@@ -111,6 +115,7 @@ export default function DayStrip({
               <title>
                 {g.missing_volumes} missing volume(s): {clockIn(tz, g.after).slice(0, 5)}–
                 {clockIn(tz, g.before)}
+                {boundaryTag(tz, g.before, catalog.date)}
               </title>
             </rect>
           ))}
@@ -130,7 +135,8 @@ export default function DayStrip({
                 opacity={i === current ? 1 : 0.82}
               >
                 <title>
-                  {clockIn(tz, v.start)} · max {v.stats.max_dbz ?? '—'} dBZ ·{' '}
+                  {clockIn(tz, v.start)}
+                  {boundaryTag(tz, v.start, catalog.date)} · max {v.stats.max_dbz ?? '—'} dBZ ·{' '}
                   {Math.round(v.stats.area_20_km2)} km² ≥ 20 dBZ
                 </title>
               </rect>

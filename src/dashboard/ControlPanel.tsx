@@ -3,6 +3,7 @@ import { Check, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
   DEMO_ELEVATIONS,
   formatDistance,
+  POLAR_META,
   POLAR_SCALES,
   SOURCE_FIELDS,
   TIMES,
@@ -13,7 +14,7 @@ import {
   type Scan,
 } from '../data';
 import { isDay, type ViewState } from './state';
-import { clockIn, setTimeZone, useTimeZone } from './timeZone';
+import { boundaryTag, clockIn, setTimeZone, useTimeZone } from './timeZone';
 import type { Uploaded } from './useBackend';
 
 type Props = {
@@ -48,11 +49,11 @@ export default function ControlPanel({
   const demo = state.source === 'demo';
   const day = isDay(state.source) ? catalog : null;
   const preset = ZR_PRESETS.find((p) => p.id === state.zr) ?? ZR_PRESETS[0];
+  const meta = POLAR_META[kind];
   const showsRain = (kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum';
   const fixedScale = state.view === 'accum' || (state.view === 'compare' && state.compareMode === 'diff');
-  const decimalScale = kind === 'zdr' || kind === 'kdp';
-  const minGap = decimalScale ? 0.5 : 1;
-  const thresholdUnit = kind === 'zdr' ? 'dB' : kind === 'kdp' ? '°/km' : kind === 'vel' ? 'm/s' : 'dBZ';
+  const minGap = meta.decimalScale ? 0.5 : 1;
+  const thresholdUnit = meta.units;
   const tz = useTimeZone();
   const [resetDone, setResetDone] = useState(false);
   const resetTimer = useRef<number | undefined>(undefined);
@@ -112,28 +113,16 @@ export default function ControlPanel({
       )}
       <label>
         Radar moment
-        {kind === 'zdr' ? (
+        {kind !== 'dbz' ? (
           <>
-            <select value="zdr" disabled>
-              <option value="zdr">Differential reflectivity · dB</option>
-            </select>
-            <span className="field-note">Drop shape (H/V ratio) · &gt; 0 dB = oblate rain</span>
-          </>
-        ) : kind === 'kdp' ? (
-          <>
-            <select value="kdp" disabled>
-              <option value="kdp">Specific diff. phase · °/km</option>
-            </select>
-            <span className="field-note">Phase shift rate · high °/km = heavy liquid rain</span>
-          </>
-        ) : kind === 'vel' ? (
-          <>
-            <select value="vel" disabled>
-              <option value="vel">Doppler velocity · m/s</option>
+            <select value={kind} disabled>
+              <option value={kind}>
+                {meta.label} · {meta.units}
+              </option>
             </select>
             <span className="field-note">
-              &lt; 0 inbound · &gt; 0 outbound
-              {scan?.nyquist_velocity ? ` · Nyquist ±${scan.nyquist_velocity} m/s` : ''}
+              {meta.note}
+              {kind === 'vel' && scan?.nyquist_velocity ? ` · Nyquist ±${scan.nyquist_velocity} m/s` : ''}
             </span>
           </>
         ) : (
@@ -171,12 +160,13 @@ export default function ControlPanel({
               day.volumes.map((v, i) => (
                 <option key={v.index} value={i}>
                   {clockIn(tz, v.start)}
+                  {boundaryTag(tz, v.start, day.date)}
                 </option>
               ))
             ) : demo ? (
               TIMES.map((t, i) => (
                 <option key={t} value={i}>
-                  {t}:00
+                  {tz === 'IST' ? clockIn('IST', `2026-07-15T${t}:00Z`) : `${t} UTC`}
                 </option>
               ))
             ) : (
@@ -294,9 +284,9 @@ export default function ControlPanel({
             <input
               type="number"
               value={state.min}
-              min={kind === 'vel' ? -100 : -40}
+              min={meta.minLimit}
               max={state.max - minGap}
-              step={decimalScale ? 0.5 : 1}
+              step={meta.decimalScale ? 0.5 : 1}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) set({ min: Math.min(v, state.max - minGap) });
@@ -309,18 +299,8 @@ export default function ControlPanel({
               type="number"
               value={state.max}
               min={state.min + minGap}
-              max={
-                kind === 'zdr'
-                  ? 20
-                  : kind === 'kdp'
-                    ? 40
-                    : kind === 'vel'
-                      ? 100
-                      : state.field === 'rainfall'
-                        ? 500
-                        : 100
-              }
-              step={decimalScale ? 0.5 : 1}
+              max={kind === 'dbz' && state.field === 'rainfall' ? 500 : meta.maxLimit}
+              step={meta.decimalScale ? 0.5 : 1}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 if (Number.isFinite(v)) set({ max: Math.max(v, state.min + minGap) });
@@ -348,9 +328,9 @@ export default function ControlPanel({
             type="number"
             value={state.threshold ?? POLAR_SCALES[kind].threshold}
             disabled={state.threshold === null}
-            min={kind === 'zdr' ? -10 : kind === 'kdp' ? -5 : kind === 'vel' ? 0 : -20}
-            max={kind === 'zdr' ? 15 : kind === 'kdp' ? 20 : 80}
-            step={kind === 'kdp' ? 0.25 : kind === 'zdr' ? 0.5 : kind === 'vel' ? 2 : 5}
+            min={meta.thresholdMin}
+            max={meta.thresholdMax}
+            step={meta.thresholdStep}
             onChange={(e) => {
               const v = Number(e.target.value);
               if (Number.isFinite(v)) set({ threshold: v });

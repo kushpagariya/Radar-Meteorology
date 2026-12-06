@@ -136,6 +136,16 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(qvp_r.status_code, 200, qvp_r.text)
                 self.assertEqual(len(qvp_r.json()['times']), 3)
                 self.assertEqual(qvp_r.json()['units'], 'dBZ')
+                cat_ist = client.get('/api/archive/2025-09-15', params={'tz': 'IST'})
+                self.assertEqual(cat_ist.status_code, 200)
+                self.assertTrue(cat_ist.json()['volumes'][0]['start'].endswith('+05:30'))
+                prod_ist = client.get('/api/archive/2025-09-15/volumes/0/product', params={'tz': 'IST'})
+                self.assertEqual(prod_ist.status_code, 200)
+                self.assertEqual(prod_ist.json()['timestamp'], '2025-09-15T05:30:08+05:30')
+                gate_ist = client.get('/api/archive/2025-09-15/gate', params={'az': 10.0, 'range_km': 0.375, 'tz': 'IST'})
+                self.assertEqual(gate_ist.status_code, 200)
+                self.assertTrue(gate_ist.json()['times'][0].endswith('+05:30'))
+                self.assertEqual(client.get('/api/archive/2025-09-15/volumes/0/product', params={'tz': 'EST'}).status_code, 422)
         finally:
             app_module.archive = original
 

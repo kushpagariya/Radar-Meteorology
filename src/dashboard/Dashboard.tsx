@@ -25,6 +25,7 @@ import {
   demoScan,
   DEMO_RANGE_KM,
   formatDay,
+  POLAR_META,
   POLAR_SCALES,
   polarKind,
   rainRate,
@@ -38,13 +39,7 @@ import CalendarDropdown from './CalendarDropdown';
 import Insights from './Insights';
 import Library from './Library';
 import Methods from './Methods';
-import PlotPanel, {
-  accumScale,
-  DIFF_SCALE,
-  KDP_DIFF_SCALE,
-  VEL_DIFF_SCALE,
-  ZDR_DIFF_SCALE,
-} from './PlotPanel';
+import PlotPanel, { accumScale } from './PlotPanel';
 import { exportCsv, exportJson, exportPng } from './exporters';
 import {
   dayOf,
@@ -57,7 +52,7 @@ import {
   type Page,
   type ViewState,
 } from './state';
-import { clockIn, useTimeZone } from './timeZone';
+import { boundaryTag, clockIn, useTimeZone } from './timeZone';
 import { archiveMaxzUrl, archiveSweepUrl, clearScanCache, fetchScanCached, getCachedScan } from './scanCache';
 import { useBackend, type Uploaded } from './useBackend';
 
@@ -167,16 +162,7 @@ export default function Dashboard({ page }: { page: Page }) {
         : (v: number) => v,
     [kind, state.field, state.a, state.b],
   );
-  const units =
-    kind === 'zdr'
-      ? 'dB'
-      : kind === 'kdp'
-        ? '°/km'
-        : kind === 'vel'
-          ? 'm/s'
-          : state.field === 'rainfall'
-            ? 'mm/hr'
-            : 'dBZ';
+  const units = kind !== 'dbz' ? POLAR_META[kind].units : state.field === 'rainfall' ? 'mm/hr' : 'dBZ';
 
   // Keep the URL in sync so any view can be shared or bookmarked.
   useEffect(() => {
@@ -562,25 +548,9 @@ export default function Dashboard({ page }: { page: Page }) {
       sweeps,
       transform,
       kind,
-      units: isDiff
-        ? kind === 'zdr'
-          ? 'ΔdB'
-          : kind === 'kdp'
-            ? 'Δ°/km'
-            : kind === 'vel'
-              ? 'Δm/s'
-              : 'ΔdBZ'
-        : isAccum
-          ? 'mm'
-          : units,
+      units: isDiff ? POLAR_META[kind].diffUnits : isAccum ? 'mm' : units,
       scale: isDiff
-        ? kind === 'zdr'
-          ? ZDR_DIFF_SCALE
-          : kind === 'kdp'
-            ? KDP_DIFF_SCALE
-            : kind === 'vel'
-              ? VEL_DIFF_SCALE
-              : DIFF_SCALE
+        ? POLAR_META[kind].diffScale
         : isAccum
           ? accumScale(displayed)
           : { min: state.min, max: state.max },
@@ -800,14 +770,18 @@ export default function Dashboard({ page }: { page: Page }) {
                         : 'Uploaded NetCDF · local session · original file preserved'}
                   </span>
                 </div>
-                {dayCatalog && scan && (
-                  <span className="dataset-time">
-                    {clockIn(
-                      tz,
-                      dayCatalog.volumes[Math.min(state.time, dayCatalog.volumes.length - 1)].start,
-                    )}
-                  </span>
-                )}
+                {dayCatalog &&
+                  scan &&
+                  (() => {
+                    const vStart =
+                      dayCatalog.volumes[Math.min(state.time, dayCatalog.volumes.length - 1)].start;
+                    return (
+                      <span className="dataset-time">
+                        {clockIn(tz, vStart)}
+                        {boundaryTag(tz, vStart, dayCatalog.date)}
+                      </span>
+                    );
+                  })()}
                 <span className={`data-badge ${demo ? '' : day ? 'observed' : 'uploaded'}`}>
                   {demo ? 'Synthetic data' : day ? 'Observed data' : 'Uploaded file'}
                 </span>

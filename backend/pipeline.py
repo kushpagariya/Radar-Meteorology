@@ -26,13 +26,14 @@ import time
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 from netCDF4 import chartostring
 
 from .science import VERSION, open_dataset
+from .time_utils import UTC, format_timestamp, parse_utc
 
 PIPELINE_VERSION = 'mbl-archive-1'
 DEFAULT_OUT = Path(os.environ.get('RADAR_ARCHIVE_DIR', Path(__file__).resolve().parent.parent / 'data' / 'archive'))
@@ -74,7 +75,7 @@ class VolumeRef:
 
 def _start_from_name(name):
     m = NAME_TIME.search(name)
-    return datetime.strptime(m.group(1), '%Y%m%d_%H%M%S').replace(tzinfo=timezone.utc) if m else None
+    return datetime.strptime(m.group(1), '%Y%m%d_%H%M%S').replace(tzinfo=UTC) if m else None
 
 
 def discover(sources):
@@ -214,8 +215,8 @@ def process_volume(ref: VolumeRef):
         grid, sampled = regrid_lowest_sweep(ds, 0)
         meta = {
             'name': ref.name,
-            'start': str(getattr(ds, 'time_coverage_start', ref.start.isoformat())).replace('Z', '+00:00'),
-            'end': str(getattr(ds, 'time_coverage_end', '')).replace('Z', '+00:00'),
+            'start': parse_utc(str(getattr(ds, 'time_coverage_start', ref.start.isoformat()))).isoformat(),
+            'end': parse_utc(str(getattr(ds, 'time_coverage_end'))).isoformat() if getattr(ds, 'time_coverage_end', '') else '',
             'volume_number': int(ds.variables['volume_number'][...]),
             'scan_name': str(getattr(ds, 'scan_name', '')),
             'rays_per_sweep': rays,
@@ -304,7 +305,7 @@ def ingest_day(day, refs, out_dir, log=print):
             'qc': QC, 'encoding': 'int8, dBZ × 2, -128 = no data',
         },
         'pipeline': PIPELINE_VERSION, 'software': VERSION,
-        'processed_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'processed_at': datetime.now(UTC).isoformat(timespec='seconds'),
         'processing_seconds': round(time.perf_counter() - t0, 1),
         'volumes': metas,
     }

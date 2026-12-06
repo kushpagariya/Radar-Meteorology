@@ -7,6 +7,7 @@ from netCDF4 import Dataset
 import numpy as np
 from .app import app
 from .science import compute_max_z, compute_qvp_single, inspect_netcdf, integrate, rainfall, read_scan
+from .time_utils import format_timestamp, normalize_tz
 
 
 def write_fixture(path, packed=False):
@@ -94,12 +95,12 @@ class ScienceTests(unittest.TestCase):
             self.assertEqual(read_scan(path,'ZDR',1)['units'],'dB')
             self.assertEqual(read_scan(path,'KDP',1)['units'],'°/km')
             self.assertEqual(read_scan(path,'VEL',1)['units'],'m/s')
-    def test_wrapped_sigmet_kdp_decoding(self):
+    def test_wrapped_sigmet_kdp_and_zdr_decoding(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'sigmet_kdp.nc';write_fixture(path,True)
             with Dataset(path,'a') as ds:
                 k=ds.createVariable('KDP_SIGMET','i2',('n_points',),fill_value=-32768)
-                k.units='deg/km';k.scale_factor=0.01;k.add_offset=-327.68
+                k.units='deg km^-1';k.scale_factor=0.01;k.add_offset=-327.68
                 k.set_auto_maskandscale(False)
                 # 0 = missing, -32768 = 0.00, -32568 (uint16 32968) = +2.00, 32718 = -0.50
                 raw=np.zeros(32,dtype=np.int16)
@@ -111,6 +112,9 @@ class ScienceTests(unittest.TestCase):
             self.assertAlmostEqual(scan['values'][0][1],0.0,places=4)
             self.assertAlmostEqual(scan['values'][0][2],2.0,places=4)
             self.assertAlmostEqual(scan['values'][0][3],-0.5,places=4)
+            qvp=compute_qvp_single(path,'KDP',0)
+            self.assertEqual(qvp['kind'],'kdp')
+            self.assertEqual(qvp['units'],'°/km')
     def test_rhi_is_not_misrepresented_as_ppi(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'rhi.nc';write_fixture(path)
@@ -140,8 +144,13 @@ class ScienceTests(unittest.TestCase):
                 self.assertEqual(result.status_code,200,result.text);self.assertFalse(result.json()['synthetic'])
                 zdr=client.get(f'/api/files/{file_id}/scan',params={'field':'ZDR','sweep':0})
                 self.assertEqual(zdr.status_code,200,zdr.text);self.assertEqual(zdr.json()['units'],'dB')
-                kdp=client.get(f'/api/files/{file_id}/scan',params={'field':'KDP','sweep':0})
+                kdp=client.get(f'/api/files/{file_id}/scan',params={'field':'KDP','sweep':0,'tz':'IST'})
                 self.assertEqual(kdp.status_code,200,kdp.text);self.assertEqual(kdp.json()['units'],'°/km')
+                self.assertTrue(kdp.json()['timestamp'].endswith('+05:30'))
+                kdp_qvp=client.get(f'/api/files/{file_id}/qvp',params={'field':'KDP','sweep':0,'tz':'IST'})
+                self.assertEqual(kdp_qvp.status_code,200,kdp_qvp.text)
+                self.assertEqual(kdp_qvp.json()['units'],'°/km')
+                self.assertTrue(kdp_qvp.json()['times'][0].endswith('+05:30'))
                 vel=client.get(f'/api/files/{file_id}/scan',params={'field':'VEL','sweep':0})
                 self.assertEqual(vel.status_code,200,vel.text);self.assertEqual(vel.json()['units'],'m/s')
                 maxz=client.get(f'/api/files/{file_id}/maxz',params={'field':'DBZH'})
@@ -208,5 +217,11 @@ class ScienceTests(unittest.TestCase):
     def test_fake_netcdf_rejected(self):
         with TestClient(app) as client:
             self.assertEqual(client.post('/api/files',files={'file':('fake.nc',b'not netcdf')}).status_code,415)
+    def test_timezone_date_boundary_conversion(self):
+        self.assertEqual(normalize_tz('ist'),'IST')
+        self.assertEqual(format_timestamp('2025-09-15T20:15:08Z','UTC'),'2025-09-15T20:15:08Z')
+        self.assertEqual(format_timestamp('2025-09-15T20:15:08Z','IST'),'2025-09-16T01:45:08+05:30')
+        with self.assertRaises(ValueError):
+            normalize_tz('PST')
 
 if __name__=='__main__': unittest.main()

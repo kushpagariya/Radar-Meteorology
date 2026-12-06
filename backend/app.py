@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
 from uuid import uuid4
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .archive import Archive
 from .pipeline import DEFAULT_OUT, ingest
 from .science import VERSION, compute_max_z, compute_qvp_single, inspect_netcdf, integrate, rainfall, read_scan
+from .time_utils import localize_payload
 
 MAX_FILE = 64 * 1024 * 1024
 MAX_SESSION = 384 * 1024 * 1024
@@ -121,7 +122,7 @@ def list_files():
 
 
 @app.get('/api/files/{file_id}/scan')
-def get_scan(file_id: str, field: str, sweep: int = 0):
+def get_scan(file_id: str, field: str, sweep: int = 0, tz: Literal['UTC', 'IST'] = Query('UTC')):
     with netcdf_lock:
         record = records.get(file_id)
         if not record:
@@ -134,11 +135,11 @@ def get_scan(file_id: str, field: str, sweep: int = 0):
             raise HTTPException(422, str(exc))
         except Exception:
             raise HTTPException(422, 'This scan layout needs another radar-format adapter. Metadata inspection remains available.')
-    return {**result, 'id': file_id, 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}
+    return localize_payload({**result, 'id': file_id, 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}, tz)
 
 
 @app.get('/api/files/{file_id}/maxz')
-def get_max_z(file_id: str, field: str):
+def get_max_z(file_id: str, field: str, tz: Literal['UTC', 'IST'] = Query('UTC')):
     with netcdf_lock:
         record = records.get(file_id)
         if not record:
@@ -151,11 +152,11 @@ def get_max_z(file_id: str, field: str):
             raise HTTPException(422, str(exc))
         except Exception:
             raise HTTPException(422, 'Max Z requires a supported multi-sweep or polar reflectivity layout.')
-    return {**result, 'id': f'{file_id}-maxz', 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}
+    return localize_payload({**result, 'id': f'{file_id}-maxz', 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}, tz)
 
 
 @app.get('/api/files/{file_id}/qvp')
-def get_qvp(file_id: str, field: str, sweep: int = Query(0, ge=0, le=31)):
+def get_qvp(file_id: str, field: str, sweep: int = Query(0, ge=0, le=31), tz: Literal['UTC', 'IST'] = Query('UTC')):
     with netcdf_lock:
         record = records.get(file_id)
         if not record:
@@ -168,7 +169,7 @@ def get_qvp(file_id: str, field: str, sweep: int = Query(0, ge=0, le=31)):
             raise HTTPException(422, str(exc))
         except Exception:
             raise HTTPException(422, 'QVP requires a supported polar PPI sweep.')
-    return {**result, 'id': f'{file_id}-qvp-{sweep}', 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}
+    return localize_payload({**result, 'id': f'{file_id}-qvp-{sweep}', 'name': record['name'], 'checksum_sha256': record['checksum_sha256']}, tz)
 
 
 @app.delete('/api/files/{file_id}')
@@ -255,6 +256,7 @@ def process_import(import_id: str):
             raise ValueError('No .nc or .zip files were received.')
         with netcdf_lock:
             catalogs = ingest(sources, DEFAULT_OUT, log=lambda *_: None)
+            archive.invalidate()
     except ValueError as exc:
         shutil.rmtree(folder, ignore_errors=True)
         msg = str(exc)
@@ -289,40 +291,44 @@ def archive_days():
 
 
 @app.get('/api/archive/{date}')
-def archive_day(date: str):
-    return _archive_call(archive.catalog, date)
+def archive_day(date: str, tz: Literal['UTC', 'IST'] = Query('UTC')):
+    return _archive_call(archive.catalog, date, True, tz)
 
 
 @app.get('/api/archive/{date}/volumes/{index}/sweep')
-def archive_sweep(date: str, index: int, field: str = 'DBZ', sweep: int = Query(0, ge=0, le=31)):
+def archive_sweep(date: str, index: int, field: str = 'DBZ', sweep: int = Query(0, ge=0, le=31),
+                  tz: Literal['UTC', 'IST'] = Query('UTC')):
     with netcdf_lock:
-        return _archive_call(archive.sweep, date, index, field, sweep)
+        return _archive_call(archive.sweep, date, index, field, sweep, tz)
 
 
 @app.get('/api/archive/{date}/volumes/{index}/maxz')
-def archive_max_z(date: str, index: int, field: str = 'DBZ'):
+def archive_max_z(date: str, index: int, field: str = 'DBZ', tz: Literal['UTC', 'IST'] = Query('UTC')):
     with netcdf_lock:
-        return _archive_call(archive.max_z, date, index, field)
+        return _archive_call(archive.max_z, date, index, field, tz)
 
 
 @app.get('/api/archive/{date}/qvp')
-def archive_qvp(date: str, field: str = 'DBZ', sweep: int | None = Query(None, ge=0, le=31)):
+def archive_qvp(date: str, field: str = 'DBZ', sweep: int | None = Query(None, ge=0, le=31),
+                tz: Literal['UTC', 'IST'] = Query('UTC')):
     with netcdf_lock:
-        return _archive_call(archive.qvp, date, field, sweep)
+        return _archive_call(archive.qvp, date, field, sweep, tz)
 
 
 @app.get('/api/archive/{date}/volumes/{index}/product')
-def archive_product(date: str, index: int):
-    return _archive_call(archive.product, date, index)
+def archive_product(date: str, index: int, tz: Literal['UTC', 'IST'] = Query('UTC')):
+    return _archive_call(archive.product, date, index, tz)
 
 
 @app.get('/api/archive/{date}/accumulation')
 def archive_accumulation(date: str, a: float = Query(200, ge=1, le=2000), b: float = Query(1.6, ge=0.5, le=3),
                          start: int = Query(0, ge=0), end: int | None = Query(None, ge=1),
-                         max_gap_minutes: float = Query(15, gt=0, le=1440)):
-    return _archive_call(archive.accumulation, date, a, b, start, end, max_gap_minutes)
+                         max_gap_minutes: float = Query(15, gt=0, le=1440),
+                         tz: Literal['UTC', 'IST'] = Query('UTC')):
+    return _archive_call(archive.accumulation, date, a, b, start, end, max_gap_minutes, tz)
 
 
 @app.get('/api/archive/{date}/gate')
-def archive_gate(date: str, az: float = Query(..., ge=0, le=360), range_km: float = Query(..., ge=0, le=500)):
-    return _archive_call(archive.gate_series, date, az, range_km)
+def archive_gate(date: str, az: float = Query(..., ge=0, le=360), range_km: float = Query(..., ge=0, le=500),
+                 tz: Literal['UTC', 'IST'] = Query('UTC')):
+    return _archive_call(archive.gate_series, date, az, range_km, tz)
