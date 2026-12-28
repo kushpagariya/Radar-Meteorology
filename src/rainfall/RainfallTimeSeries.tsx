@@ -118,8 +118,7 @@ export default function RainfallTimeSeries({ data, loading, error, volumeIndex, 
               Rainfall rate vs time ({data.timezone} · {data.elevation_deg.toFixed(1)}°)
             </h3>
             <span>
-              {data.volume_count} volumes · {data.span_hours} h ({data.start} → {data.end}) · Click a point to
-              inspect scan
+              {data.volume_count} volumes · {data.span_hours} h · Click point to select scan
             </span>
           </header>
           <svg

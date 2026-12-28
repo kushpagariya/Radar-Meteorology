@@ -22,7 +22,7 @@ export default function RainfallInsights({ estimate, timeseries, accumulation, o
             <Activity size={15} />
             Rainfall estimation statistics
           </h2>
-          <span className="insight-meta">{estimate.elevation.toFixed(1)}° sweep</span>
+          <span className="insight-meta">Estimated precipitation · {estimate.elevation.toFixed(1)}°</span>
         </header>
         <dl className="rain-kv-list">
           <div>
@@ -46,7 +46,7 @@ export default function RainfallInsights({ estimate, timeseries, accumulation, o
             <dd>
               {accumulation
                 ? `${accumulation.accumulation.max_mm ?? '—'} / ${accumulation.accumulation.area_weighted_mean_mm ?? '—'} mm`
-                : 'Open Accumulation tab'}
+                : '—'}
             </dd>
           </div>
         </dl>
@@ -59,7 +59,9 @@ export default function RainfallInsights({ estimate, timeseries, accumulation, o
             Data quality &amp; gate accounting
           </h2>
           <span className="insight-meta">
-            {qc.valid_pct_of_observed == null ? '—' : `${qc.valid_pct_of_observed}% echo survival`}
+            {qc.valid_pct_of_observed == null
+              ? 'Coverage & QC'
+              : `${qc.valid_pct_of_observed}% echo survival`}
           </span>
         </header>
         <dl className="rain-kv-list">
@@ -91,7 +93,7 @@ export default function RainfallInsights({ estimate, timeseries, accumulation, o
             <Sliders size={15} />
             Algorithm &amp; processing provenance
           </h2>
-          <span className="insight-meta">{estimate.timezone} · Uncalibrated radar estimate</span>
+          <span className="insight-meta">{estimate.timezone}</span>
         </header>
         <div className="rain-prov-grid">
           <div>
@@ -104,15 +106,15 @@ export default function RainfallInsights({ estimate, timeseries, accumulation, o
             <span>Attenuation correction</span>
             <strong>
               {estimate.attenuation.attenuation_correction_applied
-                ? `Experimental PIA enabled (γ=${estimate.attenuation.gamma_pia_db_per_deg}, max Ah=${estimate.attenuation.max_pia_ah_db ?? '—'} dB)`
-                : 'Disabled (uncorrected reflectivity preserved)'}
+                ? `Experimental PIA (γ=${estimate.attenuation.gamma_pia_db_per_deg}, max Ah=${estimate.attenuation.max_pia_ah_db ?? '—'} dB)`
+                : 'Disabled (uncorrected reflectivity)'}
             </strong>
           </div>
           <div>
-            <span>QC thresholds active</span>
+            <span>QC thresholds</span>
             <strong>
               ρHV ≥ {estimate.config.qc.min_rhohv} · SQI ≥ {estimate.config.qc.min_sqi} · DBZ ≥{' '}
-              {estimate.config.qc.min_dbz} · Range {estimate.config.qc.range_min_km}–
+              {estimate.config.qc.min_dbz} · {estimate.config.qc.range_min_km}–
               {estimate.config.qc.range_max_km} km
             </strong>
           </div>
@@ -121,14 +123,14 @@ export default function RainfallInsights({ estimate, timeseries, accumulation, o
             <strong>
               {timeseries
                 ? `${timeseries.volume_count} volumes (${timeseries.start} → ${timeseries.end})`
-                : `Single volume (${estimate.timestamp})`}
+                : `1 volume (${estimate.timestamp})`}
             </strong>
           </div>
         </div>
-        <p className="field-note">
-          {doc.limitations}{' '}
+        <p className="field-note rain-prov-note">
+          Uncalibrated radar estimate; no independent gauge validation.{' '}
           <button type="button" className="text-button" onClick={onOpenMethods}>
-            Methodology details
+            Data &amp; Methodology
           </button>
         </p>
       </div>

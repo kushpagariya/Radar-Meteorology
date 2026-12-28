@@ -138,6 +138,9 @@ export default function RainfallMap({ data, displayMin, displayMax, rangeKm, rin
         <p>
           <strong>{data.algorithm.label}</strong> · <code>{data.algorithm.equation}</code>
         </p>
+        <span className="rain-inline-qualifier">
+          Estimated rainfall at radar beam height; not surface rainfall.
+        </span>
       </div>
 
       {data.algorithm.calibration_warning && (
@@ -230,8 +233,7 @@ export default function RainfallMap({ data, displayMin, displayMax, rangeKm, rin
           </div>
         ) : (
           <p className="rain-gate-placeholder">
-            Hover or click any radar gate to inspect Azimuth, Range, Beam Height, DBZ, ZDR, KDP, ρHV, SQI,
-            Rainfall Rate, and QC status.
+            Hover or click a radar gate to inspect moments, rain rate, and QC status.
           </p>
         )}
       </div>

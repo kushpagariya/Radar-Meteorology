@@ -71,6 +71,7 @@ export default function RainfallControls({
         <h2>Analysis configuration</h2>
       </div>
 
+      {/* A. Basic configuration (always visible) */}
       <label>
         Estimation algorithm
         <select value={config.algorithm} onChange={(e) => updateAlgo(e.target.value as RainAlgo)}>
@@ -81,241 +82,62 @@ export default function RainfallControls({
       </label>
 
       {config.algorithm === 'zr' && (
-        <div className="rain-subbox">
-          <label>
-            Z–R relation preset
-            <select
-              value={config.zr.preset}
-              onChange={(e) => {
-                const p = zrPresets.find((x) => x.id === e.target.value);
-                setConfig((c) => ({
-                  ...c,
-                  zr: {
-                    ...c.zr,
-                    preset: e.target.value,
-                    a: p && e.target.value !== 'custom' ? p.a : c.zr.a,
-                    b: p && e.target.value !== 'custom' ? p.b : c.zr.b,
-                  },
-                }));
-              }}
-            >
-              {zrPresets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label} ({p.a}, {p.b})
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="scale-inputs">
-            <label>
-              Coeff a
-              <input
-                type="number"
-                step={5}
-                min={1}
-                max={5000}
-                value={config.zr.a}
-                onChange={(e) =>
-                  setConfig((c) => ({
-                    ...c,
-                    zr: { ...c.zr, preset: 'custom', a: Math.max(1, Number(e.target.value) || 200) },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              Exp b
-              <input
-                type="number"
-                step={0.05}
-                min={0.3}
-                max={3.5}
-                value={config.zr.b}
-                onChange={(e) =>
-                  setConfig((c) => ({
-                    ...c,
-                    zr: { ...c.zr, preset: 'custom', b: Math.max(0.3, Number(e.target.value) || 1.6) },
-                  }))
-                }
-              />
-            </label>
-          </div>
-          <label>
-            Zero-rain threshold <span className="control-unit">dBZ</span>
-            <input
-              type="number"
-              step={1}
-              min={-20}
-              max={30}
-              value={config.zr.rain_dbz_min}
-              onChange={(e) =>
-                setConfig((c) => ({ ...c, zr: { ...c.zr, rain_dbz_min: Number(e.target.value) || 0 } }))
-              }
-            />
-          </label>
-        </div>
+        <label>
+          Z–R preset
+          <select
+            value={config.zr.preset}
+            onChange={(e) => {
+              const p = zrPresets.find((x) => x.id === e.target.value);
+              setConfig((c) => ({
+                ...c,
+                zr: {
+                  ...c.zr,
+                  preset: e.target.value,
+                  a: p && e.target.value !== 'custom' ? p.a : c.zr.a,
+                  b: p && e.target.value !== 'custom' ? p.b : c.zr.b,
+                },
+              }));
+            }}
+          >
+            {zrPresets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label} ({p.a}, {p.b})
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
       {config.algorithm === 'kdp' && (
-        <div className="rain-subbox">
-          <label>
-            X-band R(KDP) preset
-            <select
-              value={config.kdp.preset}
-              onChange={(e) => {
-                const p = kdpPresets.find((x) => x.id === e.target.value);
-                setConfig((c) => ({
-                  ...c,
-                  kdp: {
-                    ...c.kdp,
-                    preset: e.target.value,
-                    a: p && e.target.value !== 'custom' ? p.a : c.kdp.a,
-                    b: p && e.target.value !== 'custom' ? p.b : c.kdp.b,
-                  },
-                }));
-              }}
-            >
-              {kdpPresets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label} ({p.a}, {p.b})
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="scale-inputs">
-            <label>
-              Coeff a
-              <input
-                type="number"
-                step={0.5}
-                min={0.5}
-                max={300}
-                value={config.kdp.a}
-                onChange={(e) =>
-                  setConfig((c) => ({
-                    ...c,
-                    kdp: { ...c.kdp, preset: 'custom', a: Math.max(0.5, Number(e.target.value) || 19.6) },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              Exp b
-              <input
-                type="number"
-                step={0.01}
-                min={0.3}
-                max={2.5}
-                value={config.kdp.b}
-                onChange={(e) =>
-                  setConfig((c) => ({
-                    ...c,
-                    kdp: { ...c.kdp, preset: 'custom', b: Math.max(0.3, Number(e.target.value) || 0.815) },
-                  }))
-                }
-              />
-            </label>
-          </div>
-          <label>
-            Min KDP threshold <span className="control-unit">°/km</span>
-            <input
-              type="number"
-              step={0.05}
-              min={0}
-              max={5}
-              value={config.kdp.kdp_rain_min}
-              onChange={(e) =>
-                setConfig((c) => ({
-                  ...c,
-                  kdp: { ...c.kdp, kdp_rain_min: Math.max(0, Number(e.target.value) || 0) },
-                }))
-              }
-            />
-          </label>
-          <label>
-            Negative KDP policy
-            <select
-              value={config.kdp.neg_kdp_policy}
-              onChange={(e) =>
-                setConfig((c) => ({
-                  ...c,
-                  kdp: { ...c.kdp, neg_kdp_policy: e.target.value as NegKdpPolicy },
-                }))
-              }
-            >
-              <option value="mask">Mask negative KDP as invalid (Recommended)</option>
-              <option value="zero">Clamp small noise [-0.3, 0) to 0 mm/h</option>
-              <option value="abs_experimental">Magnitude |KDP| (Experimental)</option>
-            </select>
-          </label>
-          <label>
-            Below KDP floor [0, min)
-            <select
-              value={config.kdp.below_kdp_min_policy}
-              onChange={(e) =>
-                setConfig((c) => ({
-                  ...c,
-                  kdp: { ...c.kdp, below_kdp_min_policy: e.target.value as BelowKdpPolicy },
-                }))
-              }
-            >
-              <option value="zero">Assign 0 mm/h (valid below sensitivity floor)</option>
-              <option value="mask">Mask gates below KDP threshold</option>
-            </select>
-          </label>
-        </div>
+        <label>
+          R(KDP) preset
+          <select
+            value={config.kdp.preset}
+            onChange={(e) => {
+              const p = kdpPresets.find((x) => x.id === e.target.value);
+              setConfig((c) => ({
+                ...c,
+                kdp: {
+                  ...c.kdp,
+                  preset: e.target.value,
+                  a: p && e.target.value !== 'custom' ? p.a : c.kdp.a,
+                  b: p && e.target.value !== 'custom' ? p.b : c.kdp.b,
+                },
+              }));
+            }}
+          >
+            {kdpPresets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label} ({p.a}, {p.b})
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
       {config.algorithm === 'hybrid' && (
-        <div className="rain-subbox">
-          <div className="rain-calib-note">
-            <strong>Requires site calibration:</strong> Configurable X-band composite framework using
-            uncalibrated literature defaults. Verify ZDR bias and DSD fit before quantitative use.
-          </div>
-          <div className="scale-inputs">
-            <label>
-              KDP switch <span className="control-unit">°/km</span>
-              <input
-                type="number"
-                step={0.05}
-                min={0.05}
-                max={5}
-                value={config.hybrid.kdp_switch}
-                onChange={(e) =>
-                  setConfig((c) => ({
-                    ...c,
-                    hybrid: { ...c.hybrid, kdp_switch: Math.max(0.05, Number(e.target.value) || 0.3) },
-                  }))
-                }
-              />
-            </label>
-            <label>
-              ZDR min <span className="control-unit">dB</span>
-              <input
-                type="number"
-                step={0.1}
-                min={-1}
-                max={4}
-                value={config.hybrid.zdr_min_db}
-                onChange={(e) =>
-                  setConfig((c) => ({
-                    ...c,
-                    hybrid: { ...c.hybrid, zdr_min_db: Number(e.target.value) || 0 },
-                  }))
-                }
-              />
-            </label>
-          </div>
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={config.hybrid.fallback_to_zr}
-              onChange={(e) =>
-                setConfig((c) => ({ ...c, hybrid: { ...c.hybrid, fallback_to_zr: e.target.checked } }))
-              }
-            />
-            Fall back to Z–R when ZDR &lt; threshold
-          </label>
+        <div className="rain-calib-note">
+          <strong>Uncalibrated framework:</strong> Verify local ZDR bias and DSD fit before quantitative use.
         </div>
       )}
 
@@ -427,8 +249,14 @@ export default function RainfallControls({
 
       <div className="control-divider" />
 
-      <details className="rain-details" open>
-        <summary>Quality control &amp; attenuation</summary>
+      {/* B. Quality Control & Attenuation (collapsible) */}
+      <details className="rain-details">
+        <summary>
+          <span>Quality control &amp; attenuation</span>
+          <span className="rain-summary-meta">
+            {config.attenuation.enabled ? 'PIA on' : `ρHV≥${config.qc.min_rhohv}`}
+          </span>
+        </summary>
         <div className="rain-details-body">
           <div className="scale-inputs">
             <label>
@@ -627,8 +455,14 @@ export default function RainfallControls({
         </div>
       </details>
 
+      {/* C. Display Scale & Classification (collapsible) */}
       <details className="rain-details">
-        <summary>Display scale &amp; classification</summary>
+        <summary>
+          <span>Display scale &amp; classification</span>
+          <span className="rain-summary-meta">
+            {displayMin}–{displayMax}
+          </span>
+        </summary>
         <div className="rain-details-body">
           <div className="scale-inputs">
             <label>
@@ -681,6 +515,212 @@ export default function RainfallControls({
               </div>
             ))}
           </div>
+        </div>
+      </details>
+
+      {/* D. Custom Algorithm Parameters (collapsible) */}
+      <details className="rain-details">
+        <summary>
+          <span>Custom algorithm parameters</span>
+          <span className="rain-summary-meta">
+            {config.algorithm === 'zr'
+              ? `${config.zr.a}, ${config.zr.b}`
+              : config.algorithm === 'kdp'
+                ? `${config.kdp.a}, ${config.kdp.b}`
+                : `KDP ${config.hybrid.kdp_switch}`}
+          </span>
+        </summary>
+        <div className="rain-details-body">
+          {config.algorithm === 'zr' && (
+            <>
+              <div className="scale-inputs">
+                <label>
+                  Coeff a
+                  <input
+                    type="number"
+                    step={5}
+                    min={1}
+                    max={5000}
+                    value={config.zr.a}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        zr: { ...c.zr, preset: 'custom', a: Math.max(1, Number(e.target.value) || 200) },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  Exp b
+                  <input
+                    type="number"
+                    step={0.05}
+                    min={0.3}
+                    max={3.5}
+                    value={config.zr.b}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        zr: { ...c.zr, preset: 'custom', b: Math.max(0.3, Number(e.target.value) || 1.6) },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <label>
+                Zero-rain threshold <span className="control-unit">dBZ</span>
+                <input
+                  type="number"
+                  step={1}
+                  min={-20}
+                  max={30}
+                  value={config.zr.rain_dbz_min}
+                  onChange={(e) =>
+                    setConfig((c) => ({ ...c, zr: { ...c.zr, rain_dbz_min: Number(e.target.value) || 0 } }))
+                  }
+                />
+              </label>
+            </>
+          )}
+
+          {config.algorithm === 'kdp' && (
+            <>
+              <div className="scale-inputs">
+                <label>
+                  Coeff a
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={0.5}
+                    max={300}
+                    value={config.kdp.a}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        kdp: { ...c.kdp, preset: 'custom', a: Math.max(0.5, Number(e.target.value) || 19.6) },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  Exp b
+                  <input
+                    type="number"
+                    step={0.01}
+                    min={0.3}
+                    max={2.5}
+                    value={config.kdp.b}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        kdp: {
+                          ...c.kdp,
+                          preset: 'custom',
+                          b: Math.max(0.3, Number(e.target.value) || 0.815),
+                        },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <label>
+                Min KDP threshold <span className="control-unit">°/km</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={0}
+                  max={5}
+                  value={config.kdp.kdp_rain_min}
+                  onChange={(e) =>
+                    setConfig((c) => ({
+                      ...c,
+                      kdp: { ...c.kdp, kdp_rain_min: Math.max(0, Number(e.target.value) || 0) },
+                    }))
+                  }
+                />
+              </label>
+              <label>
+                Negative KDP policy
+                <select
+                  value={config.kdp.neg_kdp_policy}
+                  onChange={(e) =>
+                    setConfig((c) => ({
+                      ...c,
+                      kdp: { ...c.kdp, neg_kdp_policy: e.target.value as NegKdpPolicy },
+                    }))
+                  }
+                >
+                  <option value="mask">Mask negative KDP as invalid (Recommended)</option>
+                  <option value="zero">Clamp small noise [-0.3, 0) to 0 mm/h</option>
+                  <option value="abs_experimental">Magnitude |KDP| (Experimental)</option>
+                </select>
+              </label>
+              <label>
+                Below KDP floor [0, min)
+                <select
+                  value={config.kdp.below_kdp_min_policy}
+                  onChange={(e) =>
+                    setConfig((c) => ({
+                      ...c,
+                      kdp: { ...c.kdp, below_kdp_min_policy: e.target.value as BelowKdpPolicy },
+                    }))
+                  }
+                >
+                  <option value="zero">Assign 0 mm/h (valid below sensitivity floor)</option>
+                  <option value="mask">Mask gates below KDP threshold</option>
+                </select>
+              </label>
+            </>
+          )}
+
+          {config.algorithm === 'hybrid' && (
+            <>
+              <div className="scale-inputs">
+                <label>
+                  KDP switch <span className="control-unit">°/km</span>
+                  <input
+                    type="number"
+                    step={0.05}
+                    min={0.05}
+                    max={5}
+                    value={config.hybrid.kdp_switch}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        hybrid: { ...c.hybrid, kdp_switch: Math.max(0.05, Number(e.target.value) || 0.3) },
+                      }))
+                    }
+                  />
+                </label>
+                <label>
+                  ZDR min <span className="control-unit">dB</span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={-1}
+                    max={4}
+                    value={config.hybrid.zdr_min_db}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        hybrid: { ...c.hybrid, zdr_min_db: Number(e.target.value) || 0 },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={config.hybrid.fallback_to_zr}
+                  onChange={(e) =>
+                    setConfig((c) => ({ ...c, hybrid: { ...c.hybrid, fallback_to_zr: e.target.checked } }))
+                  }
+                />
+                Fall back to Z–R when ZDR &lt; threshold
+              </label>
+            </>
+          )}
         </div>
       </details>
     </aside>

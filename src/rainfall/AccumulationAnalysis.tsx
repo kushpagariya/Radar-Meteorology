@@ -40,10 +40,10 @@ export default function AccumulationAnalysis({ data, loading, error, rangeKm, ri
     <div className="rain-section-stack">
       <div className="view-controls">
         <p>
-          <strong>Trapezoidal numerical integration</strong> across actual scan intervals (
-          {data?.accumulation.volume_count ?? 0} volumes, missing scans never treated as zero rain).
+          Accumulation calculated using actual scan intervals; missing scans excluded
+          {data ? ` (${data.accumulation.volume_count} volumes)` : ''}.
         </p>
-        {loading && <span className="rain-loading-tag">Integrating rainfall depth…</span>}
+        {loading && <span className="rain-loading-tag">Integrating…</span>}
       </div>
 
       {data?.accumulation.coverage_warning && (
@@ -108,9 +108,7 @@ export default function AccumulationAnalysis({ data, loading, error, rangeKm, ri
             <div className="rain-panel-card">
               <header>
                 <h3>Excluded scan gaps (&gt; {data.accumulation.max_gap_minutes} min)</h3>
-                <span>
-                  {data.accumulation.excluded_gaps.length} gap(s) excluded from trapezoidal integration
-                </span>
+                <span>{data.accumulation.excluded_gaps.length} excluded</span>
               </header>
               <table className="methods-table rain-compact-table">
                 <thead>

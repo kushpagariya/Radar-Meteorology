@@ -116,9 +116,7 @@ export default function RainfallDistribution({ date, volumeIndex, sweep, tz, con
             <header>
               <h3>Rainfall rate histogram (% of valid gates)</h3>
               <span>
-                Valid: {dist.counts.valid_gates.toLocaleString()} (
-                {dist.counts.raining_valid_gates.toLocaleString()} raining +{' '}
-                {dist.counts.zero_rain_valid_gates.toLocaleString()} zero) · Missing:{' '}
+                Valid: {dist.counts.valid_gates.toLocaleString()} · Missing:{' '}
                 {dist.counts.missing_gates.toLocaleString()}
               </span>
             </header>
@@ -199,12 +197,10 @@ export default function RainfallDistribution({ date, volumeIndex, sweep, tz, con
       {phase && (
         <div className="rain-panel-card">
           <header>
-            <h3>
-              Along-range phase QC &amp; experimental attenuation path ({phase.azimuth_deg.toFixed(1)}°)
-            </h3>
+            <h3>Along-range phase QC &amp; attenuation ({phase.azimuth_deg.toFixed(1)}°)</h3>
             <div className="rain-inline-field">
               <label>
-                Inspect azimuth (°)
+                Azimuth (°)
                 <input
                   type="number"
                   placeholder={`Auto (${phase.azimuth_deg.toFixed(1)}°)`}
@@ -218,11 +214,10 @@ export default function RainfallDistribution({ date, volumeIndex, sweep, tz, con
             </div>
           </header>
           <p className="field-note">
-            Baseline ΦDP(0): {phase.diagnostics.system_phidp_baseline_deg ?? '—'}° (
-            {phase.diagnostics.baseline_source}) · Phase jumps flagged:{' '}
+            Baseline ΦDP(0): {phase.diagnostics.system_phidp_baseline_deg ?? '—'}° · Jumps flagged:{' '}
             {phase.diagnostics.phase_jump_gates.toLocaleString()} · Max ΔΦDP:{' '}
-            {phase.diagnostics.max_delta_phidp_deg ?? '—'}° · Max experimental Ah:{' '}
-            {phase.diagnostics.max_pia_ah_db ?? '—'} dB (unvalidated)
+            {phase.diagnostics.max_delta_phidp_deg ?? '—'}° · Max Ah: {phase.diagnostics.max_pia_ah_db ?? '—'}{' '}
+            dB (experimental)
           </p>
           <PhaseProfileChart phase={phase} />
         </div>

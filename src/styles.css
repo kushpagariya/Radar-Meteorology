@@ -3865,7 +3865,7 @@ select:focus-visible {
   font-weight: 500;
 }
 .rain-details {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   border: 1px solid #cfd9cc;
   border-radius: 5px;
   padding: 8px 10px;
@@ -3873,12 +3873,66 @@ select:focus-visible {
 }
 .rain-details summary {
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   font-weight: 600;
   color: #162b2a;
+  list-style: none;
+}
+.rain-details summary::-webkit-details-marker {
+  display: none;
+}
+.rain-details summary::before {
+  content: '▸';
+  font-size: 11px;
+  color: #4b5e58;
+  margin-right: 4px;
+  display: inline-block;
+  flex: none;
+}
+.rain-details[open] summary::before {
+  content: '▾';
+}
+.rain-details summary > span:first-child {
+  flex: 1;
+}
+.rain-summary-meta {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #4b5e58;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .rain-details-body {
-  margin-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e1e9de;
+}
+.rain-inline-qualifier {
+  margin-left: auto;
+  font-size: 11px;
+  color: #4b5e58;
+}
+.rain-shared-note {
+  margin: 0 16px;
+  font-size: 11.5px;
+  color: #4b5e58;
+}
+.rain-prov-note {
+  margin: 10px 0 0;
+}
+.rain-legend-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.rain-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .rain-class-editor {
   display: grid;
@@ -4155,6 +4209,14 @@ select:focus-visible {
 .dashboard[data-theme='dark'] .rain-kv-list dd,
 .dashboard[data-theme='dark'] .rain-stat-pills span {
   color: #e7f0ed;
+}
+.dashboard[data-theme='dark'] .rain-details-body {
+  border-top-color: #20343a;
+}
+.dashboard[data-theme='dark'] .rain-summary-meta,
+.dashboard[data-theme='dark'] .rain-inline-qualifier,
+.dashboard[data-theme='dark'] .rain-shared-note {
+  color: #9bb0aa;
 }
 .dashboard[data-theme='dark'] .rain-stat-pills span {
   background: #142429;

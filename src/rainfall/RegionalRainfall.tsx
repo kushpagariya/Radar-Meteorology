@@ -191,6 +191,7 @@ export default function RegionalRainfall({
 
       {data && (
         <>
+          <p className="rain-shared-note">Estimated rainfall at radar beam height; not surface rainfall.</p>
           <div className={data.region_b ? 'rain-two-col' : undefined}>
             {[
               { title: 'Region A summary', item: data.region_a },
@@ -200,11 +201,9 @@ export default function RegionalRainfall({
                 <header>
                   <h3>{title}</h3>
                   <span>
-                    Beam height: {item.region.beam_height_min_km ?? '—'}–
-                    {item.region.beam_height_max_km ?? '—'} km aloft
+                    Beam: {item.region.beam_height_min_km ?? '—'}–{item.region.beam_height_max_km ?? '—'} km
                   </span>
                 </header>
-                <p className="field-note">{item.region.sampling_note}</p>
                 <dl className="rain-kv-list">
                   <div>
                     <dt>Mean / Median rate</dt>
@@ -238,8 +237,16 @@ export default function RegionalRainfall({
           <div className="rain-panel-card">
             <header>
               <h3>Regional mean rainfall rate vs time ({data.timezone})</h3>
-              <span>
-                Region A (teal) {data.region_b ? 'vs Region B (amber)' : ''} · {data.volume_count} volumes
+              <span className="rain-legend-group">
+                <span className="rain-legend-item">
+                  <i className="rain-dot" style={{ background: '#1d5d64' }} /> Region A
+                </span>
+                {data.region_b && (
+                  <span className="rain-legend-item">
+                    <i className="rain-dot" style={{ background: '#d97706' }} /> Region B
+                  </span>
+                )}
+                <span>· {data.volume_count} volumes</span>
               </span>
             </header>
             <svg viewBox={`0 0 ${w} ${h}`} className="mini-chart rain-wide-svg">
