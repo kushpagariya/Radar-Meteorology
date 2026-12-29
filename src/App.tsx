@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import Dashboard from './dashboard/Dashboard';
 import { parseRoute } from './dashboard/state';
-import { ForgotPassword, Login, Register } from './landing/Auth';
+import { GuestEntry } from './landing/Auth';
 import Landing from './landing/Landing';
 import Team from './landing/Team';
 
@@ -16,9 +16,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', change);
   }, []);
   if (route.startsWith('#/dashboard')) return <Dashboard page={parseRoute(route).page} />;
-  if (route.startsWith('#/login')) return <Login />;
-  if (route.startsWith('#/register')) return <Register />;
-  if (route.startsWith('#/forgot-password')) return <ForgotPassword />;
+  if (['#/login', '#/register', '#/forgot-password'].includes(route.split('?')[0])) return <GuestEntry />;
   if (route.startsWith('#/team')) return <Team />;
   return <Landing />;
 }
