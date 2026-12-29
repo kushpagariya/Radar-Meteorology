@@ -4,5 +4,5 @@ python-multipart>=0.0.20,<1
 numpy>=2.0,<3
 netCDF4>=1.7,<2
 httpx>=0.27,<1
-# Starlette's current TestClient uses httpx2. Older releases still import httpx.
-httpx2>=2.18.4,<3
+# Starlette's current TestClient uses httpx2 (requires Python >= 3.11). Python 3.10 falls back to httpx.
+httpx2>=2.18.4,<3; python_version >= "3.11"
