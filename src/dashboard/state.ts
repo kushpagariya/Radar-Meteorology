@@ -13,6 +13,7 @@ export type ViewState = {
   range: number;
   view: View;
   rings: boolean;
+  ppiScale: { min: number; max: number } | null;
   min: number;
   max: number;
   zr: string;
@@ -35,6 +36,7 @@ export const DEFAULTS: ViewState = {
   range: DEMO_RANGE_KM,
   view: 'ppi',
   rings: true,
+  ppiScale: null,
   min: 0,
   max: 60,
   zr: 'mp',
@@ -77,6 +79,8 @@ export function readState(params: URLSearchParams): ViewState {
     pinR = params.get('rg');
   const defaultMin = scale.min;
   const defaultMax = kind === 'dbz' && field === 'rainfall' ? 50 : scale.max;
+  const ppiMin = num(params.get('ppiMin'), 0, -40, 99);
+  const ppiMax = num(params.get('ppiMax'), 45, -39, 100);
   const min = num(params.get('min'), defaultMin, -40, 499);
   return {
     source: params.get('src') || 'demo',
@@ -88,6 +92,10 @@ export function readState(params: URLSearchParams): ViewState {
     range: num(params.get('range'), DEMO_RANGE_KM, 0.1, 2000),
     view,
     rings: params.get('rings') !== '0',
+    ppiScale:
+      params.has('ppiMin') && params.has('ppiMax') && ppiMax >= ppiMin + 1
+        ? { min: ppiMin, max: ppiMax }
+        : null,
     min,
     max: num(params.get('max'), defaultMax, min + (kind === 'rhohv' ? 0.1 : 0.5), 500),
     zr: preset.id,
@@ -112,6 +120,10 @@ export function writeState(s: ViewState) {
   if (s.field !== DEFAULTS.field) p.set('field', s.field);
   if (s.range !== DEMO_RANGE_KM) p.set('range', String(Number(s.range.toFixed(2))));
   if (s.view !== DEFAULTS.view) p.set('view', s.view);
+  if (s.ppiScale) {
+    p.set('ppiMin', String(s.ppiScale.min));
+    p.set('ppiMax', String(s.ppiScale.max));
+  }
   if (!s.rings) p.set('rings', '0');
   const kind = polarKind(s.sf);
   const scale = POLAR_SCALES[kind];

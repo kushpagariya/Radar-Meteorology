@@ -106,6 +106,26 @@ class RainfallUnitTests(unittest.TestCase):
     def setUp(self):
         invalidate_rainfall_caches()
 
+    def test_horizontal_reflectivity_matches_dbz(self):
+        with tempfile.TemporaryDirectory() as tmp, TestClient(app) as client:
+            path = Path(tmp) / 'polar.nc'
+            _write_synthetic_polar_nc(path)
+
+            def estimate():
+                upload = client.post('/api/files', files={'file': (path.name, path.read_bytes())})
+                self.assertEqual(upload.status_code, 200, upload.text)
+                response = client.post('/api/analysis/rainfall/estimate', json={
+                    'file_id': upload.json()['id'], 'config': {'algorithm': 'zr', 'qc': {'range_min_km': 0}},
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()['values']
+
+            expected = estimate()
+            self.assertIsNotNone(expected[0][0])
+            with Dataset(path, 'r+') as ds:
+                ds.renameVariable('DBZ', 'reflectivity_horizontal')
+            self.assertEqual(estimate(), expected)
+
     def test_synthetic_math_qc_masks_and_zero_vs_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             nc_path = Path(tmp) / 'unit_polar.nc'
@@ -190,7 +210,14 @@ class RealArchiveValidationTests(unittest.TestCase):
         invalidate_rainfall_caches()
         self.archive = Archive()
 
+    def require_days(self, *dates):
+        available = {day['date'] for day in self.archive.days()}
+        missing = sorted(set(dates) - available)
+        if missing:
+            self.skipTest('Missing Mahabaleshwar archive days: ' + ', '.join(missing))
+
     def test_independent_calculation_matches_backend_on_2025_09_18_vol62(self):
+        self.require_days('2025-09-18')
         date = '2025-09-18'
         vol_idx = 62
         sweep = 0
@@ -286,6 +313,7 @@ class RealArchiveValidationTests(unittest.TestCase):
                     break
 
     def test_all_three_archive_days_and_multiple_sweeps(self):
+        self.require_days('2025-09-15', '2025-09-18', '2025-09-23')
         for date in ('2025-09-15', '2025-09-18', '2025-09-23'):
             c = self.archive.catalog(date, public=False)
             busiest = max(range(len(c['volumes'])), key=lambda i: c['volumes'][i]['stats'].get('area_35_km2') or 0)
@@ -298,6 +326,7 @@ class RealArchiveValidationTests(unittest.TestCase):
                 self.assertGreater(qc['valid_gates'] + qc['rejected_gates'], 0)
 
     def test_comparison_distribution_phase_timeseries_accumulation_region_and_export(self):
+        self.require_days('2025-09-18')
         date = '2025-09-18'
         cmp_res = compare_algorithms(
             self.archive,
@@ -362,6 +391,7 @@ class RealArchiveValidationTests(unittest.TestCase):
         self.assertFalse(exp['metadata']['algorithm']['gauge_validated'])
 
     def test_scientific_audit_corrections_on_real_and_geometric_cases(self):
+        self.require_days('2025-09-15')
         # 1. Verify clutter-gap phase jump guard suppresses bogus +32 dB / 356 mm/h artifact on 2025-09-15 vol=14
         est_pia = estimate_single(
             self.archive, {}, date='2025-09-15', volume_index=14, sweep=0,

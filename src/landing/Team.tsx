@@ -37,7 +37,11 @@ function PersonActions({ person }: { person: Person }) {
           <Phone size={13} /> Contact
         </a>
       ) : (
-        <span className="lp-person-action is-unavailable" title="Contact number not configured" aria-disabled="true">
+        <span
+          className="lp-person-action is-unavailable"
+          title="Contact number not configured"
+          aria-disabled="true"
+        >
           <Phone size={13} /> Contact: N/A
         </span>
       )}
@@ -46,7 +50,11 @@ function PersonActions({ person }: { person: Person }) {
           <Mail size={13} /> Email
         </a>
       ) : (
-        <span className="lp-person-action is-unavailable" title="Email address not configured" aria-disabled="true">
+        <span
+          className="lp-person-action is-unavailable"
+          title="Email address not configured"
+          aria-disabled="true"
+        >
           <Mail size={13} /> Email: N/A
         </span>
       )}
@@ -80,9 +88,7 @@ function PersonCard({ person }: { person: Person }) {
       <div className="lp-guide-details">
         <div className="lp-guide-details-inner">
           {person.organisation && <p className="lp-guide-org">{person.organisation}</p>}
-          <p className="lp-guide-bio">
-            {person.bio || 'Additional details can be configured in Team.tsx.'}
-          </p>
+          <p className="lp-guide-bio">{person.bio || 'Additional details can be configured in Team.tsx.'}</p>
         </div>
       </div>
 

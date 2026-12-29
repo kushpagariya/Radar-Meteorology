@@ -111,11 +111,18 @@ function RadarStage({ theme }: { theme: Theme }) {
           </span>
         )}
         <div className="lp-stage-buttons">
-          <button className="lp-btn lp-btn-ghost lp-btn-sm" aria-pressed={xray} onClick={() => setXray(!xray)}>
+          <button
+            className="lp-btn lp-btn-ghost lp-btn-sm"
+            aria-pressed={xray}
+            onClick={() => setXray(!xray)}
+          >
             <ScanEye size={14} /> {xray ? 'Show radome' : 'Look inside'}
           </button>
           {!still && (
-            <button className="lp-btn lp-btn-ghost lp-btn-sm" onClick={() => (pulse.current = performance.now())}>
+            <button
+              className="lp-btn lp-btn-ghost lp-btn-sm"
+              onClick={() => (pulse.current = performance.now())}
+            >
               <Radio size={14} /> Send a pulse
             </button>
           )}

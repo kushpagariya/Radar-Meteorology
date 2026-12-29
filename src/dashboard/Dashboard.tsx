@@ -1,3 +1,4 @@
+import { PPI_DBZ_SCALE } from '../data';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -168,7 +169,25 @@ export default function Dashboard({ page }: { page: Page }) {
         : (v: number) => v,
     [kind, state.field, state.a, state.b],
   );
+  const ppiDbz = state.view === 'ppi' && kind === 'dbz' && state.field === 'reflectivity';
+  const displayState = ppiDbz ? { ...state, ...(state.ppiScale ?? PPI_DBZ_SCALE) } : state;
   const units = kind !== 'dbz' ? POLAR_META[kind].units : state.field === 'rainfall' ? 'mm/hr' : 'dBZ';
+
+  // Browser history and pasted links can change the query without remounting this page.
+  // Local edits use replaceState, which does not fire hashchange.
+  useEffect(() => {
+    function restoreView() {
+      if (!window.location.hash.startsWith('#/dashboard')) return;
+      const next = readState(parseRoute(window.location.hash).params);
+      if (writeState(next) === writeState(state)) return;
+      setPlaying(false);
+      setNotice('');
+      if (next.source !== state.source) setSweep(0);
+      setState(next);
+    }
+    window.addEventListener('hashchange', restoreView);
+    return () => window.removeEventListener('hashchange', restoreView);
+  }, [state]);
 
   // Keep the URL in sync so any view can be shared or bookmarked.
   useEffect(() => {
@@ -282,8 +301,8 @@ export default function Dashboard({ page }: { page: Page }) {
     }
     const controller = new AbortController();
     setBusy(true);
-    // Keep the previous frame on screen during archive playback; clear it for a new file.
-    if (!day) setRealScan(null);
+    // Never label the previous volume with the new selection while loading.
+    setRealScan(null);
     fetchScanCached(scanUrl, controller.signal)
       .then((data: Scan) => {
         if (n !== request.current) return;
@@ -559,7 +578,7 @@ export default function Dashboard({ page }: { page: Page }) {
         ? POLAR_META[kind].diffScale
         : isAccum
           ? accumScale(displayed)
-          : { min: state.min, max: state.max },
+          : { min: displayState.min, max: displayState.max },
       canvas: canvas.current,
     };
     if (format === 'png') exportPng(ctx);
@@ -802,7 +821,7 @@ export default function Dashboard({ page }: { page: Page }) {
               </div>
               <div className="workspace-grid">
                 <ControlPanel
-                  state={state}
+                  state={displayState}
                   set={set}
                   scan={scan}
                   upload={currentUpload}
@@ -816,7 +835,7 @@ export default function Dashboard({ page }: { page: Page }) {
                   onReset={resetSettings}
                 />
                 <PlotPanel
-                  state={state}
+                  state={displayState}
                   set={set}
                   scan={scan}
                   upload={currentUpload}

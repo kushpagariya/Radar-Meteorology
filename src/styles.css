@@ -1358,6 +1358,7 @@ select:focus-visible {
   color: #546862;
 }
 .file-table-wrap {
+  position: relative;
   border: 1px solid #c7d3c4;
   border-radius: 5px;
   background: #fff;
@@ -2885,7 +2886,28 @@ select:focus-visible {
   .library-import {
     flex-wrap: wrap;
   }
+  .sidebar nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .sidebar nav button {
+    min-width: 0;
+    height: auto;
+    min-height: 44px;
+    flex-direction: column;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+    padding: 6px 2px;
+  }
+  .library-heading {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
   .library-import-actions {
+    max-width: 100%;
+    flex-shrink: 1;
     margin-left: 0;
   }
 }
@@ -3630,7 +3652,7 @@ select:focus-visible {
   top: calc(100% + 8px);
   z-index: 60;
   width: max-content;
-  max-width: 340px;
+  max-width: min(340px, 100vw - 72px);
   padding: 10px 12px;
   border-radius: 8px;
   background: #17302f;
