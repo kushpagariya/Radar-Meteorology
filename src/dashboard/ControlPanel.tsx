@@ -53,6 +53,8 @@ export default function ControlPanel({
   const showsRain = (kind === 'dbz' && state.field === 'rainfall') || state.view === 'accum';
   const fixedScale = state.view === 'accum' || (state.view === 'compare' && state.compareMode === 'diff');
   const minGap = meta.minGap;
+  const ppiDbz = state.view === 'ppi' && kind === 'dbz' && state.field === 'reflectivity';
+  const setBounds = (bounds: { min: number; max: number }) => set(ppiDbz ? { ppiScale: bounds } : bounds);
   const thresholdUnit = meta.units;
   const tz = useTimeZone();
   const [resetDone, setResetDone] = useState(false);
@@ -278,36 +280,60 @@ export default function ControlPanel({
       {fixedScale ? (
         <p className="field-note scale-note">This view uses a fixed scale so results stay comparable.</p>
       ) : (
-        <div className="scale-inputs">
-          <label>
-            Minimum
-            <input
-              type="number"
-              value={state.min}
-              min={meta.minLimit}
-              max={state.max - minGap}
-              step={meta.scaleStep}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v)) set({ min: Math.min(v, state.max - minGap) });
-              }}
-            />
-          </label>
-          <label>
-            Maximum
-            <input
-              type="number"
-              value={state.max}
-              min={state.min + minGap}
-              max={kind === 'dbz' && state.field === 'rainfall' ? 500 : meta.maxLimit}
-              step={meta.scaleStep}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v)) set({ max: Math.max(v, state.min + minGap) });
-              }}
-            />
-          </label>
-        </div>
+        <>
+          {ppiDbz && (
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={!!state.ppiScale}
+                onChange={(e) =>
+                  set({ ppiScale: e.target.checked ? { min: state.min, max: state.max } : null })
+                }
+              />
+              <span>Custom scale</span>
+            </label>
+          )}
+          {(!ppiDbz || state.ppiScale) && (
+            <div className="scale-inputs">
+              <label>
+                Minimum
+                <input
+                  type="number"
+                  value={state.min}
+                  min={meta.minLimit}
+                  max={state.max - minGap}
+                  step={meta.scaleStep}
+                  onChange={(e) => {
+                    const v = e.target.valueAsNumber;
+                    if (Number.isFinite(v))
+                      setBounds({
+                        min: Math.max(meta.minLimit, Math.min(v, state.max - minGap)),
+                        max: state.max,
+                      });
+                  }}
+                />
+              </label>
+              <label>
+                Maximum
+                <input
+                  type="number"
+                  value={state.max}
+                  min={state.min + minGap}
+                  max={kind === 'dbz' && state.field === 'rainfall' ? 500 : meta.maxLimit}
+                  step={meta.scaleStep}
+                  onChange={(e) => {
+                    const v = e.target.valueAsNumber;
+                    if (Number.isFinite(v))
+                      setBounds({
+                        min: state.min,
+                        max: Math.min(showsRain ? 500 : meta.maxLimit, Math.max(v, state.min + minGap)),
+                      });
+                  }}
+                />
+              </label>
+            </div>
+          )}
+        </>
       )}
       <label className="check-label">
         <input type="checkbox" checked={state.rings} onChange={(e) => set({ rings: e.target.checked })} />

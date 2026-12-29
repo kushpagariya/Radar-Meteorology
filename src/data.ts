@@ -127,6 +127,22 @@ export const PHIDP_PALETTE = [
   '#4a3f78',
 ];
 
+// Adapted from ColorBrewer YlOrRd (Cynthia Brewer, Mark Harrower and Penn State).
+// Nine 5 dBZ intervals plus an inclusive upper overflow bin.
+export const PPI_DBZ_PALETTE = [
+  '#ffffcc',
+  '#ffeda0',
+  '#fed976',
+  '#feb24c',
+  '#fd8d3c',
+  '#fc4e2a',
+  '#e31a1c',
+  '#b10026',
+  '#800026',
+  '#500018',
+];
+export const PPI_DBZ_SCALE = { min: 0, max: 45 };
+
 export const DBZ_RED_AT = 45;
 export const PALETTE_RED_START = 9;
 
@@ -155,6 +171,11 @@ export function paletteStops(palette = PALETTE, min = 0, max = 60, redAt?: numbe
 }
 
 export function colorFor(value: number, min = 0, max = 60, palette = PALETTE, redAt?: number) {
+  if (palette === PPI_DBZ_PALETTE) {
+    const last = palette.length - 1;
+    if (value >= max) return palette[last];
+    return palette[Math.max(0, Math.floor(((value - min) * last) / (max - min)))];
+  }
   if (redAt !== undefined && palette === PALETTE) {
     if (value >= redAt) {
       if (max <= redAt) return palette[PALETTE_RED_START];

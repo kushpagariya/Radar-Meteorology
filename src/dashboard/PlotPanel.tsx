@@ -27,6 +27,7 @@ import {
   DIVERGING,
   PALETTE,
   PHIDP_PALETTE,
+  PPI_DBZ_PALETTE,
   POLAR_META,
   steppedGradient,
   TIMES,
@@ -209,13 +210,16 @@ export function Colorbar({
   const redAt = palette === PALETTE ? dbzRedAt(units) : undefined;
   const anchored = redAt !== undefined && min < redAt && max > redAt;
   const span = max - min;
-  const edges = anchored
-    ? ([6, 5, 4].find((e) => Number.isInteger(span / e)) ?? 4)
-    : min === -max && palette.length === 12
-      ? 4
-      : span > 0 && span <= 2 && Number.isInteger(span * 5)
-        ? 5
-        : palette.length / 2;
+  const ppi = palette === PPI_DBZ_PALETTE;
+  const edges = ppi
+    ? palette.length - 1
+    : anchored
+      ? ([6, 5, 4].find((e) => Number.isInteger(span / e)) ?? 4)
+      : min === -max && palette.length === 12
+        ? 4
+        : span > 0 && span <= 2 && Number.isInteger(span * 5)
+          ? 5
+          : palette.length / 2;
 
   let ticks: { value: number; pct: number; anchor?: boolean }[] = Array.from(
     { length: edges + 1 },
@@ -259,8 +263,15 @@ export function Colorbar({
               ]
                 .filter(Boolean)
                 .join(' ')}
-              style={anchored && t.pct < 100 ? { left: `${t.pct}%` } : undefined}
+              style={
+                ppi
+                  ? { flex: 1, textAlign: 'center' }
+                  : anchored && t.pct < 100
+                    ? { left: `${t.pct}%` }
+                    : undefined
+              }
             >
+              {ppi && t.pct === 100 ? '≥' : ''}
               {t.value}
             </span>
           ))}
@@ -501,7 +512,14 @@ export default function PlotPanel(props: Props) {
   useEffect(() => onDisplayed(displayed), [displayed, onDisplayed]);
 
   const sectionAz = state.pin?.az ?? 270;
-  const palette = kind === 'vel' ? VELOCITY_PALETTE : kind === 'phidp' ? PHIDP_PALETTE : PALETTE;
+  const palette =
+    state.view === 'ppi' && units === 'dBZ'
+      ? PPI_DBZ_PALETTE
+      : kind === 'vel'
+        ? VELOCITY_PALETTE
+        : kind === 'phidp'
+          ? PHIDP_PALETTE
+          : PALETTE;
   const absThreshold = kind === 'vel';
   const meta = POLAR_META[kind];
   const fieldLabel =

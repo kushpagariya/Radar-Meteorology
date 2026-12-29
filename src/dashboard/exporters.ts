@@ -6,6 +6,7 @@ import {
   PALETTE,
   paletteStops,
   PHIDP_PALETTE,
+  PPI_DBZ_PALETTE,
   POLAR_META,
   DIVERGING,
   VELOCITY_PALETTE,
@@ -243,13 +244,16 @@ export function exportPng(ctx: ExportContext) {
   );
   ctx2.drawImage(source, 0, 65 * k);
   const y = source.height + 85 * k;
-  const palette = units.startsWith('Δ')
-    ? DIVERGING
-    : ctx.kind === 'vel'
-      ? VELOCITY_PALETTE
-      : ctx.kind === 'phidp'
-        ? PHIDP_PALETTE
-        : PALETTE;
+  const palette =
+    state.view === 'ppi' && units === 'dBZ'
+      ? PPI_DBZ_PALETTE
+      : units.startsWith('Δ')
+        ? DIVERGING
+        : ctx.kind === 'vel'
+          ? VELOCITY_PALETTE
+          : ctx.kind === 'phidp'
+            ? PHIDP_PALETTE
+            : PALETTE;
   const redAt = palette === PALETTE ? dbzRedAt(units) : undefined;
   const totalW = output.width - 40 * k;
   paletteStops(palette, scale.min, scale.max, redAt).forEach((s) => {
