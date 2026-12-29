@@ -1,4 +1,4 @@
-# Radar Metrology — Mahabaleshwar
+# Radar Meteorology — Mahabaleshwar
 
 A local demonstration prototype with a light 3D radar exhibition, an interactive research workspace and a formula-based Python API. No database, accounts, Supabase project or cloud hosting is required.
 
@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite, normally http://127.0.0.1:5173. Select **Open workspace** to explore synthetic scans. The demonstration works without a backend.
+Open the URL printed by Vite, normally http://127.0.0.1:5173. The landing page works offline. For scans, start the backend, then use Dashboard → Data library to load a NetCDF file or archive. The empty workspace prompts you to upload data.
 
 For NetCDF uploads and Python calculations, open another terminal in this folder:
 
@@ -43,18 +43,18 @@ API: `GET /api/archive`, `/api/archive/{date}`, `/api/archive/{date}/volumes/{i}
 
 - Intact representative 3D radar, cursor steering, drag rotation, Send a pulse interaction and scroll-driven spatial sampling field.
 - Simplified mobile and reduced-motion exhibition.
-- Workspace views: PPI, schematic regional map (place markers and contours follow pan/zoom), range–height cross-section, scan comparison (side by side or difference) and rainfall accumulation over the demonstration sequence.
+- Workspace views include PPI, a regional map, cross-section, Max Z, QVP, comparison and accumulation. Comparison and accumulation require a scan sequence.
 - Pinned gates: click the plot (or focus it and use the arrow keys, then Enter) to pin a gate. The readout shows beam height (4/3 Earth model); the insights row charts the gate through time and the cross-section follows its azimuth.
 - Z–R presets (Marshall–Palmer, WSR-88D convective, Rosenfeld tropical, custom), an echo-threshold highlight with echo area, and a reflectivity histogram.
-- Shareable links: every workspace setting lives in the URL (copy it with the link button in the top bar).
-- Six synthetic scans × four elevations, playback, stepped colour legends that match the plotted colours.
+- Shared dashboard links preserve the selected volume and PPI scale. Uploaded-file links work while the same backend session has the file.
+- PPI reflectivity uses a fixed 0–45 dBZ scale. Values outside the scale use the nearest endpoint colour. Select **Custom scale** to show and change both limits.
 - PNG view export, JSON provenance and CSV export of the displayed gates (or cross-section beams).
 - Session-only NetCDF upload, metadata inspection, supported selected-sweep plotting and file removal. Uploaded files survive a page refresh (`GET /api/files`) and are cleared when the backend stops.
 - Python rainfall conversion and timestamp-aware accumulation with gap reporting and masks. The accumulation view uses the Python service when it is connected and the same method in the browser otherwise.
 
 ## Boundaries
 
-The radar is representative. Synthetic scans and dates are not observations. The map is an offline schematic, not surveyed terrain. Geographic registration, attenuation correction, beam-height analysis, forecasting and gauge validation are not implemented.
+The exhibition illustrates a representative radar. The map uses external tiles. Beam heights are estimates and the rainfall products have no gauge validation. This guest-only prototype has no account system. Anyone who can reach the backend can access the loaded data. Keep it on loopback.
 
 The NetCDF adapter supports rectangular polar fields and CF/Radial packed `n_points` fields with explicit coordinates. It discovers dBZ fields and applies NetCDF masking/scaling. Unsupported layouts return explicit errors. Display products are subsampled to at most 360 rays and 220 gates; strides are recorded in provenance. This display adapter is not a validated Py-ART pipeline.
 
@@ -68,12 +68,17 @@ The scan-derived rainfall view uses `Z = 10^(dBZ/10)` and `R = (Z/a)^(1/b)`, wit
 
 ```powershell
 npm run build
-python -m unittest backend.test_science backend.test_pipeline -v
+python -m unittest discover -s backend -t . -v
+node --experimental-strip-types scripts/ppi-scale.test.mjs
 npx prettier --check "src/**/*.{ts,tsx,css}"
 ```
 
+The standard Python suite skips checks that need unavailable observations. For strict validation, ingest the original September 15, 18 and 23, 2025 Mahabaleshwar archives and run `python -m backend.validate_archive`. Missing dates, skips and failed checks give a nonzero exit status.
+
+With Vite and the backend running and a day with two or more scans loaded, run `node scripts/browser-qa.mjs`. This checks PPI link navigation, history, guest entry and phone layouts. Set `CHROME_PATH` if the browser is in a nonstandard location. Set `RADAR_QA_URL` to override the default local Vite URL.
+
 ## Architecture
 
-Vite + React + TypeScript provide (workspace components live in `src/dashboard/`, shared science helpers in `src/data.ts`, charts in `src/charts.tsx`, and all styles in `src/styles.css`) a simple local demonstration workflow. React Three Fiber/Three.js handle 3D, GSAP ScrollTrigger drives the exhibition, and FastAPI + NumPy + NetCDF4 provide scientific endpoints. No persistence dependency is installed. Later stages can add Supabase, validated Mahabaleshwar adapters, Py-ART, a geographic basemap and background workers.
+The Vite, React and TypeScript frontend uses React Three Fiber and Three.js for the exhibition. Workspace components live in `src/dashboard/`, shared science helpers in `src/data.ts` and charts in `src/charts.tsx`. FastAPI, NumPy and NetCDF4 handle scientific data on the backend.
 
 Motion CSS comes from the local design-taste frontend skill. Icons are Lucide. Google Fonts supplies Manrope and DM Sans, with readable local fallbacks offline.
