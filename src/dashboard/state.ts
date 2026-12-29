@@ -1,4 +1,12 @@
-import { DEMO_RANGE_KM, POLAR_SCALES, polarKind, ZR_PRESETS, type Field, type Gate } from '../data';
+import {
+  DEMO_RANGE_KM,
+  POLAR_SCALES,
+  polarKind,
+  ZR_PRESETS,
+  type Field,
+  type Gate,
+  type PpiDbzPaletteId,
+} from '../data';
 
 export type Page = 'workspace' | 'rainfall' | 'library' | 'methods';
 export type View = 'ppi' | 'map' | 'section' | 'maxz' | 'qvp' | 'compare' | 'accum';
@@ -13,6 +21,7 @@ export type ViewState = {
   range: number;
   view: View;
   rings: boolean;
+  ppiPalette: PpiDbzPaletteId;
   ppiScale: { min: number; max: number } | null;
   min: number;
   max: number;
@@ -36,6 +45,7 @@ export const DEFAULTS: ViewState = {
   range: DEMO_RANGE_KM,
   view: 'ppi',
   rings: true,
+  ppiPalette: 'nexrad',
   ppiScale: null,
   min: 0,
   max: 60,
@@ -92,6 +102,7 @@ export function readState(params: URLSearchParams): ViewState {
     range: num(params.get('range'), DEMO_RANGE_KM, 0.1, 2000),
     view,
     rings: params.get('rings') !== '0',
+    ppiPalette: params.get('pal') === 'ylorrd' ? 'ylorrd' : 'nexrad',
     ppiScale:
       params.has('ppiMin') && params.has('ppiMax') && ppiMax >= ppiMin + 1
         ? { min: ppiMin, max: ppiMax }
@@ -120,6 +131,7 @@ export function writeState(s: ViewState) {
   if (s.field !== DEFAULTS.field) p.set('field', s.field);
   if (s.range !== DEMO_RANGE_KM) p.set('range', String(Number(s.range.toFixed(2))));
   if (s.view !== DEFAULTS.view) p.set('view', s.view);
+  if (s.ppiPalette !== DEFAULTS.ppiPalette) p.set('pal', s.ppiPalette);
   if (s.ppiScale) {
     p.set('ppiMin', String(s.ppiScale.min));
     p.set('ppiMax', String(s.ppiScale.max));

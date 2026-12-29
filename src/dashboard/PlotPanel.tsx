@@ -25,9 +25,10 @@ import {
   demoScan,
   differenceScan,
   DIVERGING,
+  isPpiDbzPalette,
   PALETTE,
   PHIDP_PALETTE,
-  PPI_DBZ_PALETTE,
+  PPI_DBZ_PALETTES,
   POLAR_META,
   steppedGradient,
   TIMES,
@@ -210,7 +211,7 @@ export function Colorbar({
   const redAt = palette === PALETTE ? dbzRedAt(units) : undefined;
   const anchored = redAt !== undefined && min < redAt && max > redAt;
   const span = max - min;
-  const ppi = palette === PPI_DBZ_PALETTE;
+  const ppi = isPpiDbzPalette(palette);
   const edges = ppi
     ? palette.length - 1
     : anchored
@@ -514,7 +515,7 @@ export default function PlotPanel(props: Props) {
   const sectionAz = state.pin?.az ?? 270;
   const palette =
     state.view === 'ppi' && units === 'dBZ'
-      ? PPI_DBZ_PALETTE
+      ? PPI_DBZ_PALETTES[state.ppiPalette].colors
       : kind === 'vel'
         ? VELOCITY_PALETTE
         : kind === 'phidp'

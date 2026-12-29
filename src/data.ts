@@ -143,6 +143,32 @@ export const PPI_DBZ_PALETTE = [
 ];
 export const PPI_DBZ_SCALE = { min: 0, max: 45 };
 
+export type PpiDbzPaletteId = 'ylorrd' | 'nexrad';
+
+// Conventional NEXRAD-style reflectivity palette (10 bins: nine 5 dBZ intervals + inclusive >=max overflow).
+// Very weak/weak: dark/medium green -> yellow; moderate: yellow/orange; strong: orange/red; very strong: magenta/purple.
+export const PPI_NEXRAD_PALETTE = [
+  '#007a00',
+  '#00b800',
+  '#00e600',
+  '#c8e600',
+  '#ffff00',
+  '#ffaa00',
+  '#ff5500',
+  '#e60000',
+  '#d800b8',
+  '#7e22ce',
+];
+
+export const PPI_DBZ_PALETTES: Record<PpiDbzPaletteId, { label: string; colors: string[] }> = {
+  nexrad: { label: 'NEXRAD-style', colors: PPI_NEXRAD_PALETTE },
+  ylorrd: { label: 'Yellow–Orange–Red', colors: PPI_DBZ_PALETTE },
+};
+
+export function isPpiDbzPalette(palette: string[]) {
+  return palette === PPI_DBZ_PALETTE || palette === PPI_NEXRAD_PALETTE;
+}
+
 export const DBZ_RED_AT = 45;
 export const PALETTE_RED_START = 9;
 
@@ -171,7 +197,7 @@ export function paletteStops(palette = PALETTE, min = 0, max = 60, redAt?: numbe
 }
 
 export function colorFor(value: number, min = 0, max = 60, palette = PALETTE, redAt?: number) {
-  if (palette === PPI_DBZ_PALETTE) {
+  if (isPpiDbzPalette(palette)) {
     const last = palette.length - 1;
     if (value >= max) return palette[last];
     return palette[Math.max(0, Math.floor(((value - min) * last) / (max - min)))];

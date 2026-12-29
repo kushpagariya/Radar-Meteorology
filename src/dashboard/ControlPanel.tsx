@@ -5,12 +5,14 @@ import {
   formatDistance,
   POLAR_META,
   POLAR_SCALES,
+  PPI_DBZ_PALETTES,
   SOURCE_FIELDS,
   TIMES,
   ZR_PRESETS,
   type ArchiveCatalog,
   type Field,
   type PolarKind,
+  type PpiDbzPaletteId,
   type Scan,
 } from '../data';
 import { isDay, type ViewState } from './state';
@@ -277,6 +279,21 @@ export default function ControlPanel({
       <div className="control-title">
         <h2>Display</h2>
       </div>
+      {ppiDbz && (
+        <label>
+          Colour palette
+          <select
+            value={state.ppiPalette}
+            onChange={(e) => set({ ppiPalette: e.target.value as PpiDbzPaletteId })}
+          >
+            {(Object.keys(PPI_DBZ_PALETTES) as PpiDbzPaletteId[]).map((id) => (
+              <option key={id} value={id}>
+                {PPI_DBZ_PALETTES[id].label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {fixedScale ? (
         <p className="field-note scale-note">This view uses a fixed scale so results stay comparable.</p>
       ) : (

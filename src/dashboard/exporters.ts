@@ -6,7 +6,7 @@ import {
   PALETTE,
   paletteStops,
   PHIDP_PALETTE,
-  PPI_DBZ_PALETTE,
+  PPI_DBZ_PALETTES,
   POLAR_META,
   DIVERGING,
   VELOCITY_PALETTE,
@@ -246,7 +246,7 @@ export function exportPng(ctx: ExportContext) {
   const y = source.height + 85 * k;
   const palette =
     state.view === 'ppi' && units === 'dBZ'
-      ? PPI_DBZ_PALETTE
+      ? PPI_DBZ_PALETTES[state.ppiPalette].colors
       : units.startsWith('Δ')
         ? DIVERGING
         : ctx.kind === 'vel'
