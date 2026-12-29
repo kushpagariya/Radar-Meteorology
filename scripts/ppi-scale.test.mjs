@@ -13,7 +13,11 @@ test('PPI reflectivity saturates at 0 and 45 dBZ and matches each legend bin', (
 });
 
 test('custom PPI bounds use the same endpoint colors independently of 45 dBZ', () => {
-  for (const [min, max] of [[-15, 30], [10, 70], [50, 80]]) {
+  for (const [min, max] of [
+    [-15, 30],
+    [10, 70],
+    [50, 80],
+  ]) {
     const color = (v) => colorFor(v, min, max, PPI_DBZ_PALETTE, 45);
     assert.equal(color(min - 10), PPI_DBZ_PALETTE[0]);
     assert.equal(color(max), PPI_DBZ_PALETTE.at(-1));
