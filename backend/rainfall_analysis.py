@@ -21,7 +21,7 @@ import warnings
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from .radar_fields import FIELD_SPECS
+from .radar_fields import FIELD_SPECS, classify_field
 from .science import (
     VERSION,
     _decode_sweep_data,
@@ -406,14 +406,26 @@ def _read_sweep_moments_uncached(
         ('sqi', ('SQI', 'NCP'), None),
     )
 
+    def resolve_moments(group):
+        found = {key: _find_var_case_insensitive(group, names) for key, names, _ in moment_specs}
+        if found['dbz'][1] is None:
+            # Prefer the horizontal channel. Never silently substitute total or vertical Z.
+            for name in ('reflectivity_horizontal', 'reflectivity', 'equivalent_reflectivity_factor'):
+                actual, var = _find_var_case_insensitive(group, (name,))
+                if var is not None and classify_field(actual, var) == ('reflectivity', 'dBZ'):
+                    found['dbz'] = actual, var
+                    break
+        return found
+
     with _io_lock:
         with open_dataset(source) as ds:
-            group = ds
-            if _find_var_case_insensitive(group, ('DBZ', 'DBZH', 'KDP', 'ZDR', 'PHIDP', 'RHOHV'))[1] is None:
-                for child in ds.groups.values():
-                    if _find_var_case_insensitive(child, ('DBZ', 'DBZH', 'KDP', 'ZDR', 'PHIDP', 'RHOHV'))[1] is not None:
-                        group = child
-                        break
+            for group in (ds, *ds.groups.values()):
+                resolved = resolve_moments(group)
+                probe_var = next((v for _, v in resolved.values() if v is not None), None)
+                if probe_var is not None:
+                    break
+            else:
+                raise ValueError('No radar moment variables found in NetCDF file.')
 
             az_var = _find(group, ['azimuth', 'azi', 'radialAzim'])
             range_var = _find(group, ['range', 'distance', 'gate_range', 'radialDist'])
@@ -446,9 +458,6 @@ def _read_sweep_moments_uncached(
             az_sorted = az[order].astype(np.float32)
 
             # Determine packed vs 2D layout from primary variable
-            _, probe_var = _find_var_case_insensitive(group, ('DBZ', 'DBZH', 'KDP', 'RHOHV'))
-            if probe_var is None:
-                raise ValueError('No radar moment variables found in NetCDF file.')
             packed = probe_var.ndim == 1 and probe_var.dimensions[0] == 'n_points'
             range_dim = range_var.dimensions[0]
             ray_dim = az_var.dimensions[-1]
@@ -467,8 +476,8 @@ def _read_sweep_moments_uncached(
             units_map: dict[str, str] = {}
             n_gates = None
 
-            for key, candidates, outlier_kind in moment_specs:
-                vname, var = _find_var_case_insensitive(group, candidates)
+            for key, _, outlier_kind in moment_specs:
+                vname, var = resolved[key]
                 if var is None:
                     continue
                 if packed and not (var.ndim == 1 and var.dimensions[0] == 'n_points'):

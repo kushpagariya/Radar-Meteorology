@@ -46,7 +46,7 @@ def write_volume(path, start='2025-09-15T00:00:08Z', dbz_value=40.0, rays=360, r
         dbz[:, :4] = [30.0, 40.0, np.nan, np.nan]  # bin 0: linear mean of 30 and 40 dBZ
         dbz[:, 4:8] = [50.0, np.nan, np.nan, np.nan]  # bin 1: only one valid sub-gate → no data
         d = ds.createVariable('DBZ', 'i2', ('n_points',), fill_value=-32768); d.units = 'dBZ'; d.scale_factor = 0.01
-        d[:] = np.ma.masked_invalid(dbz.ravel())
+        d[:] = np.ma.array(np.nan_to_num(dbz.ravel()), mask=~np.isfinite(dbz.ravel()))
         ds.createVariable('DBZ_TOT', 'i2', ('n_points',), fill_value=-32768)[:] = 0
         rho = ds.createVariable('RHOHV', 'i2', ('n_points',), fill_value=-32768); rho.scale_factor = 0.001
         rv = np.full((n, N_RANGE), rhohv); rv[:, 12:] = 0.4  # last bin fails QC
